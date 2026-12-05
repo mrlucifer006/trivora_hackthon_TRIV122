@@ -31,7 +31,7 @@ DEFAULT_ADAPTION_BASE_URL = "https://api.prod.adaptionlabs.ai"
 DEFAULT_ADAPTION_MODEL = "glm-5.3-flash"
 DEFAULT_ADAPTION_STACK = "stack/sentinel-sre"
 DEFAULT_ADAPTION_CRITIC_MODEL = "deepseek-v4-flash"
-DEFAULT_ADAPTION_KB_DATASET_ID = "8def8c3c-00af-4226-b157-f6483d70bd04"
+DEFAULT_ADAPTION_KB_DATASET_ID = "a21e754b-a02a-4285-9f93-39f06da1e41c"
 DEFAULT_OLLAMA_URL = "http://host.docker.internal:11434"
 DEFAULT_OLLAMA_MODEL = "qwen3.5:4b"
 

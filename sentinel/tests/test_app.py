@@ -135,6 +135,9 @@ def test_dashboard_renders_sections_thinking_conversation_and_autoescaping(monke
             assert "every 2s" in html
             assert "HEALTHY" in html
             assert "postgres" in html
+            assert 'id="agent-chat"' not in html
+
+            html = client.get(f"/?incident_id={inc1}").text
             assert "Critic is thinking" in html
             assert "<script>alert(1)</script>" not in html
             assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
@@ -190,17 +193,22 @@ def test_dashboard_renders_sections_thinking_conversation_and_autoescaping(monke
             assert part.status_code == 200
             phtml = part.text
             assert "Detective (Revision)" in phtml
+            assert phtml.count('class="chat-turn"') == 2
+            assert phtml.count('class="chat-turn chat-turn-critic"') == 1
             assert "OBJECT" in phtml
             assert "CONSENSUS REACHED" in phtml
             assert "30.0s" in phtml
             assert "<img src=x onerror=alert(3)>" not in phtml
             assert "&lt;img src=x onerror=alert(3)&gt;" in phtml
+
+            db.update(conn, "incidents", inc1, ai_available=0)
+            assert "RULE FALLBACK USED" in client.get(f"/partials/dashboard?incident_id={inc1}").text
     finally:
         _close_connection(conn, engine)
 
 
 def test_ast_svg_node_map_f1_f2_and_recovery(monkeypatch):
-    """AST SVG turns process_report_batch (F1) and run_work_query (F2) red with fault info, then green on resolve."""
+    """The AST map marks failed nodes and clears their fault details on recovery."""
     monkeypatch.setenv("AUTONOMY", "on")
     monkeypatch.delenv("COMPOSE_FILE", raising=False)
 
@@ -263,7 +271,7 @@ def test_ast_svg_node_map_f1_f2_and_recovery(monkeypatch):
             assert f"Evidence E{ev1}" in res_f1.text
             assert "cpu: 98.500 vs 10.000" in res_f1.text
 
-            # Resolved -> returns to green
+            # Resolved clears the fault presentation.
             db.update(conn, "incidents", inc1, state="RESOLVED", resolved_at=1030.0, mttr_s=30.0)
             res_ok = client.get("/partials/dashboard")
             assert "FAILED" not in res_ok.text
@@ -307,7 +315,7 @@ def test_ast_svg_node_map_f1_f2_and_recovery(monkeypatch):
             assert f"Evidence E{ev2}" in res_f2.text
             assert "error_rate: 0.500 vs 0.000" in res_f2.text
 
-            # Escalated is terminal too (matches the services table) -> green
+            # Escalated is terminal too (matches the services table).
             db.update(conn, "incidents", inc2, state="ESCALATED")
             assert "FAILED" not in client.get("/partials/dashboard").text
     finally:
@@ -392,6 +400,8 @@ def test_approve_reject_with_token_and_report_download(monkeypatch):
                 follow_redirects=False,
             )
             assert good.status_code == 303
+            assert good.headers["location"] == f"/?incident_id={inc_id}"
+            assert 'id="agent-chat"' in client.get(good.headers["location"]).text
             fake_exec.assert_called_once_with("rollback_deployment", "api")
 
             inc = db.query(conn, "SELECT state, mttr_s FROM incidents WHERE id = ?", (inc_id,))[0]
@@ -665,7 +675,7 @@ def test_expire_each_tick_and_resume_unfinished_incidents_on_restart(monkeypatch
 
 
 def test_api_routes_and_dashboard_unpinned_polling_and_ast_links(monkeypatch):
-    """API routes work for scripts/eval; unpinned / follows new active incident; AST links cross-incident evidence."""
+    """The dashboard keeps live page and incident links while the incident APIs serve existing callers."""
     monkeypatch.setenv("AUTONOMY", "on")
     monkeypatch.setenv("SENTINEL_TOKEN", "tok")
     monkeypatch.delenv("COMPOSE_FILE", raising=False)
@@ -707,6 +717,10 @@ def test_api_routes_and_dashboard_unpinned_polling_and_ast_links(monkeypatch):
             opened_at=now - 2.0,
             ai_available=1,
         )
+        log_id = db.insert(
+            conn, "evidence", incident_id=inc2, kind="log",
+            content="postgres captured log", ts=now - 1.0,
+        )
         ev2 = db.insert(
             conn,
             "evidence",
@@ -715,6 +729,7 @@ def test_api_routes_and_dashboard_unpinned_polling_and_ast_links(monkeypatch):
             content="postgres event=unhealthy",
             ts=now - 1.0,
         )
+        db.insert(conn, "timeline", incident_id=inc2, event="Approval requested", ts=now)
         act2 = db.insert(
             conn,
             "actions",
@@ -734,11 +749,32 @@ def test_api_routes_and_dashboard_unpinned_polling_and_ast_links(monkeypatch):
             assert home.status_code == 200
             assert 'hx-get="/partials/dashboard"' in home.text
 
-            # Pinned `/?incident_id=1` preserves pin and cross-incident AST evidence link
+            # The overview map deep-links into incident evidence.
+            assert f'href="/?incident_id={inc2}#evidence-E{ev2}"' in home.text
+
+            directory = client.get("/?page=incidents")
+            assert 'hx-get="/partials/dashboard?page=incidents"' in directory.text
+            assert 'id="incidents-list"' in directory.text
+            assert 'id="agent-chat"' not in directory.text
+
+            # Legacy incident URLs open and pin the conversation.
             pinned = client.get(f"/?incident_id={inc1}")
             assert pinned.status_code == 200
             assert f'hx-get="/partials/dashboard?incident_id={inc1}"' in pinned.text
-            assert f'href="/?incident_id={inc2}#evidence-E{ev2}"' in pinned.text
+            assert 'id="agent-chat"' in pinned.text
+            assert 'id="astmap-section"' not in pinned.text
+            assert "No messages recorded for this incident." in pinned.text
+
+            # The Logs page keeps its selection across live refreshes.
+            logs = client.get(f"/?page=logs&incident_id={inc2}")
+            assert f'hx-get="/partials/dashboard?page=logs&amp;incident_id={inc2}"' in logs.text
+            partial = client.get(f"/partials/dashboard?page=logs&incident_id={inc2}")
+            assert f'<option value="{inc2}" selected>' in partial.text
+            assert f'href="/?incident_id={inc2}#evidence-E{log_id}"' in partial.text
+            assert "postgres captured log" in partial.text
+            assert "postgres event=unhealthy" not in partial.text
+            assert "Approval requested" in partial.text
+            assert "No logs were captured" in client.get(f"/?page=logs&incident_id={inc1}").text
 
             # GET /api/incidents
             inc_list = client.get("/api/incidents")
@@ -1097,7 +1133,7 @@ def test_dashboard_ai_provider_panel_and_debate_turn_meta(monkeypatch):
 
         app = create_app(engine=engine, enable_loop=False)
         with TestClient(app) as client:
-            home = client.get("/")
+            home = client.get("/?page=analytics")
             assert home.status_code == 200
             html = home.text
             assert html.count('id="ai-provider-panel"') == 1
@@ -1106,19 +1142,21 @@ def test_dashboard_ai_provider_panel_and_debate_turn_meta(monkeypatch):
             assert "glm-5.3-flash" in html
             assert "Calls: 2" in html
             assert "Tokens: 1200" in html
-            assert "via Adaption · glm-5.3-flash · 812 tokens · 2.4 s" in html
-            assert "via Adaption · glm-5.3-flash · 388 tokens · 1.6 s" in html
+            assert 'hx-get="/partials/dashboard?page=analytics"' in html
             assert secret_key not in html
 
-            partial = client.get(f"/partials/dashboard?incident_id={inc_id}")
+            partial = client.get("/partials/dashboard?page=analytics")
             assert partial.status_code == 200
             phtml = partial.text
             assert 'id="ai-provider-panel"' in phtml
-            assert 'hx-swap-oob="outerHTML"' in phtml
             assert "Calls: 2" in phtml
             assert "Tokens: 1200" in phtml
-            assert "via Adaption · glm-5.3-flash · 812 tokens · 2.4 s" in phtml
             assert secret_key not in phtml
+
+            conversation = client.get(f"/partials/dashboard?incident_id={inc_id}").text
+            assert "via Adaption · glm-5.3-flash · 812 tokens · 2.4 s" in conversation
+            assert "via Adaption · glm-5.3-flash · 388 tokens · 1.6 s" in conversation
+            assert secret_key not in conversation
     finally:
         _close_connection(conn, engine)
 
@@ -1391,7 +1429,7 @@ def test_dashboard_adaption_platform_kb_citations_and_ai_eval_svgs(monkeypatch, 
 
         app = create_app(engine=engine, enable_loop=False)
         with TestClient(app) as client:
-            resp = client.get(f"/?incident_id={inc_id}")
+            resp = client.get("/?page=analytics")
             assert resp.status_code == 200
             html = resp.text
 
@@ -1407,9 +1445,10 @@ def test_dashboard_adaption_platform_kb_citations_and_ai_eval_svgs(monkeypatch, 
             assert "260" in html
 
             # Runbook citations on Detective message
-            assert "Runbook citations:" in html
-            assert "runbook-cpu.md" in html
-            assert "Restart api when CPU &gt; 90%" in html
+            conversation = client.get(f"/?incident_id={inc_id}").text
+            assert "Runbook citations:" in conversation
+            assert "runbook-cpu.md" in conversation
+            assert "Restart api when CPU &gt; 90%" in conversation
 
             # AI evaluation section with SVGs, confusion table, quality score
             assert "AI Evaluation" in html
@@ -1430,9 +1469,10 @@ def test_dashboard_adaption_platform_kb_citations_and_ai_eval_svgs(monkeypatch, 
             assert "&lt;script&gt;alert(10)&lt;/script&gt;" in html
             assert "<img src=x onerror=alert(11)>" not in html
             assert "&lt;img src=x onerror=alert(11)&gt;" in html
-            assert "<script>alert(12)</script>" not in html
-            assert "&lt;script&gt;alert(12)&lt;/script&gt;" in html
+            assert "<script>alert(12)</script>" not in conversation
+            assert "&lt;script&gt;alert(12)&lt;/script&gt;" in conversation
             assert secret_key not in html
+            assert secret_key not in conversation
     finally:
         _close_connection(conn, engine)
 
@@ -1564,6 +1604,11 @@ def test_dashboard_and_report_redact_stored_and_sdk_secrets_and_logs_are_fixed(m
             assert secret not in html
             assert "inline-tok-999" not in html
             assert "[REDACTED]" in html
+
+            logs = client.get(f"/?page=logs&incident_id={inc_id}").text
+            assert "ERROR upstream auth [REDACTED]" in logs
+            assert secret not in logs
+            assert "inline-tok-999" not in logs
 
             rep = client.get(f"/incidents/{inc_id}/report")
             assert rep.status_code == 200
@@ -1748,7 +1793,7 @@ def test_ai_evaluation_malformed_data_falls_back_to_unavailable(monkeypatch, tmp
         )
         app = create_app(engine=engine, enable_loop=False)
         with TestClient(app) as client:
-            resp = client.get("/partials/dashboard")
+            resp = client.get("/partials/dashboard?page=analytics")
             assert resp.status_code == 200
             html = resp.text
             assert "AI Evaluation" in html
@@ -1791,5 +1836,644 @@ def test_pending_approval_banner_shows_regardless_of_selected_incident(monkeypat
         db.update(conn, "actions", act_id, status="REJECTED")
         with TestClient(create_app(engine=engine, enable_loop=False)) as client:
             assert "Approval needed" not in client.get("/partials/dashboard").text
+    finally:
+        _close_connection(conn, engine)
+
+
+def test_reset_memory_route_requires_token_and_audits(monkeypatch):
+    monkeypatch.setenv("SENTINEL_TOKEN", "tok")
+    calls = []
+    monkeypatch.setattr(adaption_client, "reset_stack_memory", lambda: calls.append(1) or {"ok": True, "model_id": "stack/sentinel-sre"})
+    conn = db.connect(":memory:")
+    engine = SentinelEngine(conn)
+    try:
+        app = create_app(engine=engine, enable_loop=False)
+        with TestClient(app) as client:
+            bad = client.post("/api/adaption/reset-memory", json={"token": "wrong"})
+            assert bad.status_code == 403 and calls == []
+            ok = client.post("/api/adaption/reset-memory", json={"token": "tok"})
+            assert ok.status_code == 200 and ok.json()["ok"] is True and calls == [1]
+            form = client.post("/adaption/reset-memory", data={"token": "tok"}, follow_redirects=False)
+            assert form.status_code == 303
+            assert "Reset agent memory" in client.get("/partials/dashboard?page=analytics").text
+            assert form.headers["location"] == "/?page=analytics"
+        outcomes = [r["outcome"] for r in db.query(conn, "SELECT outcome FROM audit WHERE action = 'reset_agentic_memory' ORDER BY id")]
+        assert outcomes == ["invalid token", "ok", "ok"]
+    finally:
+        engine.stop()
+        conn.close()
+
+
+def test_make_engine_wires_k8s_cluster_when_backend_k8s(monkeypatch):
+    from sentinel import k8s
+    from sentinel.app import _make_engine
+
+    fake_cluster = MagicMock()
+    fake_cluster.dependencies.return_value = {"api": ["postgres"], "postgres": []}
+    monkeypatch.setenv("SENTINEL_BACKEND", "k8s")
+    monkeypatch.setenv("API_SOURCE_DIR", DEMO_API_DIR)
+    monkeypatch.setattr(k8s.Cluster, "from_env", classmethod(lambda cls: fake_cluster))
+
+    conn = db.connect(":memory:")
+    engine = None
+    try:
+        engine = _make_engine(conn)
+        assert engine._custom_sample == fake_cluster.sample
+        assert engine._custom_logs == fake_cluster.logs
+        assert engine._custom_events == fake_cluster.events
+        assert engine._custom_deps == fake_cluster.dependencies
+        assert engine._custom_images == fake_cluster.image_tags
+        assert engine._custom_execute == fake_cluster.execute
+    finally:
+        _close_connection(conn, engine)
+
+
+def test_k8s_pods_evidence_and_overview_pod_table(monkeypatch):
+    monkeypatch.setenv("AUTONOMY", "on")
+    monkeypatch.delenv("COMPOSE_FILE", raising=False)
+
+    conn = db.connect(":memory:")
+    engine = None
+    try:
+        engine = SentinelEngine(
+            conn,
+            api_source_dir=DEMO_API_DIR,
+            deps_fn=lambda: {"api": ["postgres"], "postgres": []},
+            logs_fn=MagicMock(side_effect=OSError("log discovery unavailable")),
+            spawn_workers=False,
+        )
+        engine.latest_samples = {
+            "api": {
+                "service": "api",
+                "p95": 0.45,
+                "error_rate": 0.02,
+                "rps": 10.0,
+                "cpu": 95.2,
+                "mem": 128.0,
+                "state": "running",
+                "health": "starting",
+                "replicas": "2/3",
+                "backend": "k8s",
+                "pods": [
+                    {
+                        "name": "api-pod-ok",
+                        "node": "worker-1",
+                        "ready": True,
+                        "restarts": 0,
+                        "image": "api:v1",
+                        "cpu": 12.0,
+                        "p95": 0.04,
+                        "error_rate": 0.0,
+                    },
+                    {
+                        "name": "api-pod-hot",
+                        "node": "<untrusted-node>",
+                        "ready": False,
+                        "restarts": 2,
+                        "image": "api:v2",
+                        "cpu": 95.2,
+                        "p95": 0.85,
+                        "error_rate": 0.1,
+                    },
+                ],
+            },
+            "postgres": _healthy_sample("postgres", p95=None),
+        }
+
+        inc_id = db.insert(
+            conn,
+            "incidents",
+            state="OPEN",
+            severity="critical",
+            service="api",
+            opened_at=1000.0,
+            ai_available=1,
+        )
+        ev_pack = engine._build_evidence_pack(inc_id, "api", 1001.0)
+        pod_evs = [e for e in ev_pack if e["kind"] == "pods"]
+        assert len(pod_evs) == 1
+        assert "api-pod-ok" in pod_evs[0]["content"]
+        assert "api-pod-hot" in pod_evs[0]["content"]
+        assert "ready 2/3" in pod_evs[0]["content"]
+        db.update(conn, "incidents", inc_id, state="RESOLVED")
+
+        app = create_app(engine=engine, enable_loop=False)
+        with TestClient(app) as client:
+            html = client.get("/partials/dashboard").text
+            assert "2/3" in html
+            assert "api-pod-ok" in html
+            assert "api-pod-hot" in html
+            assert "DEGRADED" in html
+            assert "&lt;untrusted-node&gt;" in html and "<untrusted-node>" not in html
+            assert "worker-1" in html
+            assert "95.2%" in html
+            assert "rgba(239, 68, 68, 0.18)" in html
+    finally:
+        _close_connection(conn, engine)
+
+
+def test_engine_init_and_step_tolerate_monitor_exceptions(caplog):
+    """Init tolerates a raising deps_fn and step() tolerates raising monitor callbacks."""
+    conn = db.connect(":memory:")
+    engine = None
+    try:
+        def bad_deps():
+            raise RuntimeError("403 forbidden: system:anonymous")
+
+        def bad_events(since: float):
+            raise RuntimeError("events API unavailable")
+
+        with caplog.at_level("WARNING", logger="sentinel.app"):
+            engine = SentinelEngine(
+                conn,
+                api_source_dir=DEMO_API_DIR,
+                deps_fn=bad_deps,
+                sample_fn=lambda: [_healthy_sample("api")],
+                events_fn=bad_events,
+                spawn_workers=False,
+            )
+        assert engine.deps == {}
+        assert "RuntimeError" in caplog.text
+        assert "system:anonymous" not in caplog.text
+
+        assert engine.step(now=1000.0) == []
+        assert "api" in engine.latest_samples
+    finally:
+        _close_connection(conn, engine)
+
+
+def test_cluster_tree_summary_docker_fallback_and_pod_states(monkeypatch):
+    """Cluster tree computes working/total pods (incl. Docker fallback) and per-pod ok/warning/error states."""
+    monkeypatch.setenv("AUTONOMY", "on")
+    monkeypatch.delenv("COMPOSE_FILE", raising=False)
+
+    conn = db.connect(":memory:")
+    engine = None
+    try:
+        engine = SentinelEngine(
+            conn,
+            api_source_dir=DEMO_API_DIR,
+            deps_fn=lambda: {"api": ["postgres"], "postgres": []},
+            spawn_workers=False,
+        )
+
+        # 1. Docker backend fallback (no pods list -> pseudo-pods named after services)
+        engine.latest_samples = {
+            "api": _healthy_sample("api", p95=0.05, cpu=10.0, err=0.0),
+            "postgres": _healthy_sample("postgres", p95=None, cpu=5.0, err=0.0),
+        }
+        ctx_docker = engine.build_dashboard_context()
+        assert ctx_docker["working_pods"] == 2
+        assert ctx_docker["total_pods"] == 2
+        assert ctx_docker["cluster_health"] == "HEALTHY"
+        assert [p["name"] for p in ctx_docker["cluster_pods"]] == ["api", "postgres"]
+        assert all(p["is_pseudo"] and p["state"] == "ok" for p in ctx_docker["cluster_pods"])
+
+        # 2. K8s pods: ok, warning (restarts > 0), and error (hot / not ready)
+        engine.latest_samples = {
+            "api": {
+                "service": "api",
+                "p95": 0.45,
+                "error_rate": 0.02,
+                "rps": 10.0,
+                "cpu": 95.0,
+                "mem": 128.0,
+                "state": "running",
+                "health": "healthy",
+                "replicas": "2/3",
+                "pods": [
+                    {
+                        "name": "api-ok",
+                        "node": "w1",
+                        "ready": True,
+                        "restarts": 0,
+                        "image": "api:v1",
+                        "cpu": 10.0,
+                        "p95": 0.04,
+                        "error_rate": 0.0,
+                    },
+                    {
+                        "name": "api-warn",
+                        "node": "w2",
+                        "ready": True,
+                        "restarts": 1,
+                        "image": "api:v1",
+                        "cpu": 25.0,
+                        "p95": 0.08,
+                        "error_rate": 0.0,
+                    },
+                    {
+                        "name": "api-err",
+                        "node": "w3",
+                        "ready": False,
+                        "restarts": 3,
+                        "image": "api:v2",
+                        "cpu": 96.0,
+                        "p95": 0.90,
+                        "error_rate": 0.12,
+                    },
+                ],
+            },
+            "postgres": _healthy_sample("postgres", p95=None),
+        }
+        ctx_k8s = engine.build_dashboard_context()
+        assert ctx_k8s["working_pods"] == 3
+        assert ctx_k8s["total_pods"] == 4
+        assert ctx_k8s["cluster_health"] == "CRITICAL"
+        states = {p["name"]: p["state"] for p in ctx_k8s["cluster_pods"]}
+        assert states == {"api-ok": "ok", "api-warn": "warning", "api-err": "error", "postgres": "ok"}
+    finally:
+        _close_connection(conn, engine)
+
+
+def test_pod_ast_fault_mapping_and_overview_tree_order_and_static_fonts(monkeypatch):
+    """Faulty pods map to active AST fault nodes, healthy pods do not; tree renders above #service-health; fonts serve 200."""
+    monkeypatch.setenv("AUTONOMY", "on")
+    monkeypatch.delenv("COMPOSE_FILE", raising=False)
+
+    conn = db.connect(":memory:")
+    engine = None
+    try:
+        engine = SentinelEngine(
+            conn,
+            api_source_dir=DEMO_API_DIR,
+            deps_fn=lambda: {"api": ["postgres"], "postgres": []},
+            spawn_workers=False,
+        )
+        engine.latest_samples = {
+            "api": {
+                "service": "api",
+                "p95": 0.50,
+                "error_rate": 0.01,
+                "rps": 10.0,
+                "cpu": 94.0,
+                "mem": 128.0,
+                "state": "running",
+                "health": "healthy",
+                "replicas": "1/1",
+                "pods": [
+                    {
+                        "name": "api-hot",
+                        "node": "w1",
+                        "ready": True,
+                        "restarts": 0,
+                        "image": "api:v1",
+                        "cpu": 94.0,
+                        "p95": 0.50,
+                        "error_rate": 0.01,
+                    },
+                ],
+            },
+            "postgres": _healthy_sample("postgres", p95=None),
+        }
+
+        inc_id = db.insert(
+            conn,
+            "incidents",
+            state="INVESTIGATING",
+            severity="critical",
+            service="api",
+            opened_at=1000.0,
+            ai_available=1,
+        )
+        db.insert(
+            conn,
+            "evidence",
+            incident_id=inc_id,
+            kind="log",
+            content="WARNING demo_api node=process_report_batch acc=7",
+            ts=1001.0,
+        )
+
+        ctx = engine.build_dashboard_context()
+        pods_by_name = {p["name"]: p for p in ctx["cluster_pods"]}
+        assert "func:process_report_batch" in pods_by_name["api-hot"]["fault_nodes"]
+        assert pods_by_name["postgres"]["fault_nodes"] == []
+        assert any(n["failed"] for n in ctx["svg"]["nodes"])
+        assert not any(n["failed"] for n in ctx["svg_clean"]["nodes"])
+
+        app = create_app(engine=engine, enable_loop=False)
+        with TestClient(app) as client:
+            html = client.get("/partials/dashboard").text
+            tree_pos = html.find('id="cluster-tree-section"')
+            health_pos = html.find('id="service-health"')
+            assert tree_pos != -1 and health_pos != -1 and tree_pos < health_pos
+            assert "1 / 2 Pods Working" in html or "2 / 2 Pods Working" in html
+
+            font_resp = client.get("/static/fonts/barlow-semi-condensed-latin-500-normal.woff2")
+            assert font_resp.status_code == 200
+    finally:
+        _close_connection(conn, engine)
+
+
+def test_pod_state_isolation_per_service_own_signal_and_service_wide_fallback(monkeypatch):
+    """Per-service pod state isolates own-signal pods from healthy siblings and falls back to warning on service-wide faults."""
+    monkeypatch.setenv("AUTONOMY", "on")
+    monkeypatch.delenv("COMPOSE_FILE", raising=False)
+
+    def _pod(name: str, *, ready: bool = True, restarts: int = 0, cpu: float = 10.0):
+        return {
+            "name": name,
+            "node": "w1",
+            "ready": ready,
+            "restarts": restarts,
+            "image": "api:v1",
+            "cpu": cpu,
+            "p95": 0.04,
+            "error_rate": 0.0,
+        }
+
+    # (a) One hot pod among three in a CRITICAL service -> only that pod error with fault_nodes, siblings ok with []
+    conn = db.connect(":memory:")
+    engine = None
+    try:
+        engine = SentinelEngine(
+            conn,
+            api_source_dir=DEMO_API_DIR,
+            deps_fn=lambda: {"api": ["postgres"], "postgres": []},
+            spawn_workers=False,
+        )
+        engine.latest_samples = {
+            "api": {
+                "service": "api",
+                "p95": 0.50,
+                "error_rate": 0.0,
+                "rps": 10.0,
+                "cpu": 99.9,
+                "mem": 128.0,
+                "state": "running",
+                "health": "healthy",
+                "replicas": "3/3",
+                "pods": [
+                    _pod("api-hot-8zfnf", cpu=99.9),
+                    _pod("api-ok-1", cpu=10.0),
+                    _pod("api-ok-2", cpu=12.0),
+                ],
+            },
+            "postgres": _healthy_sample("postgres", p95=None),
+        }
+        inc_a = db.insert(
+            conn,
+            "incidents",
+            state="INVESTIGATING",
+            severity="critical",
+            service="api",
+            opened_at=1000.0,
+            ai_available=1,
+        )
+        db.insert(
+            conn,
+            "evidence",
+            incident_id=inc_a,
+            kind="log",
+            content="WARNING demo_api node=process_report_batch acc=7",
+            ts=1001.0,
+        )
+        ctx_a = engine.build_dashboard_context()
+        pods_a = {p["name"]: p for p in ctx_a["cluster_pods"]}
+        assert pods_a["api-hot-8zfnf"]["state"] == "error"
+        assert pods_a["api-hot-8zfnf"]["status_label"] == "ERROR"
+        assert "func:process_report_batch" in pods_a["api-hot-8zfnf"]["fault_nodes"]
+        for healthy_name in ("api-ok-1", "api-ok-2"):
+            assert pods_a[healthy_name]["state"] == "ok"
+            assert pods_a[healthy_name]["status_label"] == "HEALTHY"
+            assert pods_a[healthy_name]["fault_nodes"] == []
+    finally:
+        _close_connection(conn, engine)
+
+    # (b) No pod-level signal + CRITICAL service -> all pods warning with fault_nodes
+    conn = db.connect(":memory:")
+    engine = None
+    try:
+        engine = SentinelEngine(
+            conn,
+            api_source_dir=DEMO_API_DIR,
+            deps_fn=lambda: {"api": ["postgres"], "postgres": []},
+            spawn_workers=False,
+        )
+        engine.latest_samples = {
+            "api": {
+                "service": "api",
+                "p95": 0.45,
+                "error_rate": 0.02,
+                "rps": 10.0,
+                "cpu": 15.0,
+                "mem": 128.0,
+                "state": "running",
+                "health": "healthy",
+                "replicas": "3/3",
+                "pods": [
+                    _pod("api-1", cpu=15.0),
+                    _pod("api-2", cpu=14.0),
+                    _pod("api-3", cpu=16.0),
+                ],
+            },
+            "postgres": _healthy_sample("postgres", p95=None),
+        }
+        inc_b = db.insert(
+            conn,
+            "incidents",
+            state="AWAITING_APPROVAL",
+            severity="critical",
+            service="api",
+            opened_at=2000.0,
+            ai_available=1,
+        )
+        db.insert(
+            conn,
+            "evidence",
+            incident_id=inc_b,
+            kind="log",
+            content="ERROR demo_api node=run_work_query failed",
+            ts=2001.0,
+        )
+        ctx_b = engine.build_dashboard_context()
+        pods_b = {p["name"]: p for p in ctx_b["cluster_pods"]}
+        for name in ("api-1", "api-2", "api-3"):
+            assert pods_b[name]["state"] == "warning"
+            assert pods_b[name]["status_label"] == "WARNING"
+            assert "func:run_work_query" in pods_b[name]["fault_nodes"]
+    finally:
+        _close_connection(conn, engine)
+
+    # (c) restarts > 0 pod only -> that pod warning, others ok
+    conn = db.connect(":memory:")
+    engine = None
+    try:
+        engine = SentinelEngine(
+            conn,
+            api_source_dir=DEMO_API_DIR,
+            deps_fn=lambda: {"api": ["postgres"], "postgres": []},
+            spawn_workers=False,
+        )
+        engine.latest_samples = {
+            "api": {
+                "service": "api",
+                "p95": 0.05,
+                "error_rate": 0.0,
+                "rps": 10.0,
+                "cpu": 12.0,
+                "mem": 128.0,
+                "state": "running",
+                "health": "healthy",
+                "replicas": "3/3",
+                "pods": [
+                    _pod("api-restarted", restarts=2, cpu=15.0),
+                    _pod("api-clean-1", restarts=0, cpu=10.0),
+                    _pod("api-clean-2", restarts=0, cpu=11.0),
+                ],
+            },
+            "postgres": _healthy_sample("postgres", p95=None),
+        }
+        ctx_c = engine.build_dashboard_context()
+        pods_c = {p["name"]: p for p in ctx_c["cluster_pods"]}
+        assert pods_c["api-restarted"]["state"] == "warning"
+        assert pods_c["api-restarted"]["status_label"] == "WARNING"
+        assert pods_c["api-clean-1"]["state"] == "ok"
+        assert pods_c["api-clean-1"]["status_label"] == "HEALTHY"
+        assert pods_c["api-clean-2"]["state"] == "ok"
+        assert pods_c["api-clean-2"]["status_label"] == "HEALTHY"
+    finally:
+        _close_connection(conn, engine)
+
+
+def test_ast_zoom_controls_rendered_with_aria_labels(monkeypatch):
+    """Overview/AST HTML includes Zoom out, Zoom in, and Reset zoom buttons with aria-labels."""
+    monkeypatch.setenv("AUTONOMY", "on")
+    monkeypatch.delenv("COMPOSE_FILE", raising=False)
+
+    conn = db.connect(":memory:")
+    engine = None
+    try:
+        engine = SentinelEngine(
+            conn,
+            api_source_dir=DEMO_API_DIR,
+            deps_fn=lambda: {"api": ["postgres"], "postgres": []},
+            sample_fn=lambda: [_healthy_sample("api"), _healthy_sample("postgres", p95=None)],
+            spawn_workers=False,
+        )
+        app = create_app(engine=engine, enable_loop=False)
+        with TestClient(app) as client:
+            html = client.get("/").text
+            for action, label in (
+                ("out", "Zoom out"),
+                ("in", "Zoom in"),
+                ("reset", "Reset zoom"),
+            ):
+                assert f'data-ast-zoom="{action}"' in html
+                assert f'aria-label="{label}"' in html
+            assert 'aria-live="polite"' in html
+    finally:
+        _close_connection(conn, engine)
+
+
+def test_pods_evidence_and_services_view_show_not_ready_nodes(monkeypatch):
+    """Pods evidence line and services_view annotate NotReady nodes."""
+    monkeypatch.setenv("AUTONOMY", "on")
+    monkeypatch.delenv("COMPOSE_FILE", raising=False)
+
+    conn = db.connect(":memory:")
+    engine = None
+    try:
+        engine = SentinelEngine(
+            conn,
+            api_source_dir=DEMO_API_DIR,
+            logs_fn=lambda *_: [],
+            deps_fn=lambda: {"api": ["postgres"], "postgres": []},
+            spawn_workers=False,
+        )
+        engine.latest_samples["api"] = {
+            "service": "api",
+            "state": "running",
+            "health": "starting",
+            "replicas": "1/2",
+            "nodes_not_ready": ["worker-2"],
+            "pods": [
+                {"name": "api-1", "node": "worker-1", "node_ready": True, "ready": True, "restarts": 0, "cpu": 5.0},
+                {"name": "api-2", "node": "worker-2", "node_ready": False, "ready": False, "restarts": 0, "cpu": 0.0},
+            ],
+        }
+        iid = db.insert(conn, "incidents", state="OPEN", severity="critical", service="api", opened_at=10.0)
+        pack = engine._build_evidence_pack(iid, "api", 11.0)
+        pods_ev = next(e["content"] for e in pack if e["kind"] == "pods")
+        assert "node=worker-2 (NotReady)" in pods_ev
+        assert "node=worker-1," in pods_ev
+        assert "NotReady nodes: worker-2" in pods_ev
+
+        ctx = engine.build_dashboard_context()
+        api_svc = next(s for s in ctx["services"] if s["service"] == "api")
+        nodes_by_pod = {p["name"]: p["node"] for p in api_svc["pods"]}
+        assert nodes_by_pod == {"api-1": "worker-1", "api-2": "worker-2 (NotReady)"}
+    finally:
+        _close_connection(conn, engine)
+
+
+def test_runbooks_jsonl_has_15_valid_entries_with_rb15():
+    """runbooks.jsonl has 15 valid JSON lines with unique IDs and RB-15 action restart_container."""
+    path = Path(__file__).resolve().parents[1] / "knowledge" / "runbooks.jsonl"
+    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    rows = [json.loads(line) for line in lines]
+    assert len(rows) == 15
+    ids = [r["runbook_id"] for r in rows]
+    assert len(set(ids)) == 15
+    rb15 = next(r for r in rows if r["runbook_id"] == "RB-15")
+    assert rb15["action"] == "restart_container"
+    assert rb15["risk"] == "low"
+
+
+def test_verify_window_env_passed_to_verifier_and_invalid_falls_back(monkeypatch):
+    """SENTINEL_VERIFY_READY_S and SENTINEL_VERIFY_SETTLE_S reach verifier.verify; invalid/negative fall back."""
+    captured: list[dict[str, object]] = []
+
+    def fake_verify(conn, action_id, get_sample, baseline, sleep=None, **kwargs):
+        captured.append(kwargs)
+        return True
+
+    monkeypatch.setattr("sentinel.app.verifier.verify", fake_verify)
+
+    conn = db.connect(":memory:")
+    engine = None
+    try:
+        engine = SentinelEngine(
+            conn,
+            api_source_dir=DEMO_API_DIR,
+            deps_fn=lambda: {"api": []},
+            sample_fn=lambda: [_healthy_sample("api")],
+            spawn_workers=False,
+        )
+        inc_id = db.insert(
+            conn,
+            "incidents",
+            state="VERIFYING",
+            severity="critical",
+            service="api",
+            opened_at=1000.0,
+            ai_available=1,
+        )
+        act_id = db.insert(
+            conn,
+            "actions",
+            incident_id=inc_id,
+            type="restart_container",
+            target="api",
+            risk="low",
+            status="EXECUTED",
+            ts=1005.0,
+        )
+
+        monkeypatch.setenv("SENTINEL_VERIFY_READY_S", "90")
+        monkeypatch.setenv("SENTINEL_VERIFY_SETTLE_S", "60")
+        engine._verify_and_fallback_loop(inc_id, act_id)
+        assert captured[-1] == {"readiness_timeout_s": 90.0, "settle_s": 60.0}
+
+        monkeypatch.setenv("SENTINEL_VERIFY_READY_S", "-5")
+        monkeypatch.setenv("SENTINEL_VERIFY_SETTLE_S", "not-a-float")
+        engine._verify_and_fallback_loop(inc_id, act_id)
+        assert captured[-1] == {"readiness_timeout_s": 30.0, "settle_s": 15.0}
+
+        monkeypatch.delenv("SENTINEL_VERIFY_READY_S", raising=False)
+        monkeypatch.delenv("SENTINEL_VERIFY_SETTLE_S", raising=False)
+        engine._verify_and_fallback_loop(inc_id, act_id)
+        assert captured[-1] == {"readiness_timeout_s": 30.0, "settle_s": 15.0}
     finally:
         _close_connection(conn, engine)

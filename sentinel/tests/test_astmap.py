@@ -138,3 +138,47 @@ def test_locate_faults_returns_every_failing_node():
     ]
     assert astmap.locate_faults(graph, logs) == ["func:process_report_batch", "func:run_work_query"]
     assert astmap.locate_faults(graph, ["INFO api started"]) == ["service:api"]
+
+
+def test_build_svg_model_include_faults_toggle():
+    """_build_svg_model(include_faults=False) omits fault highlighting while preserving graph structure."""
+    from sentinel import db
+    from sentinel.app import SentinelEngine
+
+    conn = db.connect(":memory:")
+    engine = SentinelEngine(
+        conn,
+        api_source_dir=str(DEMO_API_DIR),
+        deps_fn=lambda: {"api": ["postgres"], "postgres": []},
+        spawn_workers=False,
+    )
+    try:
+        inc_id = db.insert(
+            conn,
+            "incidents",
+            state="OPEN",
+            severity="critical",
+            service="api",
+            opened_at=1000.0,
+            ai_available=1,
+        )
+        db.insert(
+            conn,
+            "evidence",
+            incident_id=inc_id,
+            kind="log",
+            content="WARNING demo_api node=process_report_batch acc=1",
+            ts=1001.0,
+        )
+        faulty_svg = engine._build_svg_model(include_faults=True)
+        clean_svg = engine._build_svg_model(include_faults=False)
+
+        assert len(faulty_svg["nodes"]) == len(clean_svg["nodes"])
+        assert len(faulty_svg["edges"]) == len(clean_svg["edges"])
+        assert any(n["failed"] for n in faulty_svg["nodes"])
+        assert any(e["failed"] for e in faulty_svg["edges"])
+        assert not any(n["failed"] for n in clean_svg["nodes"])
+        assert not any(e["failed"] for e in clean_svg["edges"])
+    finally:
+        engine.stop()
+        conn.close()

@@ -1,0 +1,239 @@
+<section id="cluster-tree-section" class="tree-stage" aria-label="Cluster diagnostic tree">
+  <div id="cluster-view" class="tree-view">
+    <div class="cluster-head-wrap">
+      <div class="cluster-head cluster-{{ cluster_health|lower }}" data-tilt>
+        <div class="split">
+          <div class="cluster">
+            <span class="pod-ring pod-ring-{{ 'error' if cluster_health == 'CRITICAL' else ('warning' if cluster_health == 'DEGRADED' else 'ok') }}" aria-hidden="true"></span>
+            <h2 class="cluster-title">Project Sentinel Cluster</h2>
+          </div>
+          {% if cluster_health == 'HEALTHY' %}
+            <span class="badge badge-ok">HEALTHY</span>
+          {% elif cluster_health == 'DEGRADED' %}
+            <span class="badge badge-warn">DEGRADED</span>
+          {% else %}
+            <span class="badge badge-bad">{{ cluster_health }}</span>
+          {% endif %}
+        </div>
+        <div class="cluster-stats">
+          <div class="cluster-stat">
+            <span class="stat-label">Pods Working</span>
+            <span class="stat-value metric-val">{{ working_pods }} / {{ total_pods }} Pods Working</span>
+          </div>
+          <div class="cluster-stat">
+            <span class="stat-label">Active Incidents</span>
+            <span class="stat-value metric-val">{{ active_incidents_count }}</span>
+          </div>
+          <div class="cluster-stat">
+            <span class="stat-label">Live Alerts</span>
+            <span class="stat-value metric-val">{{ active_alerts_count }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    {% if cluster_pods %}
+    <div class="tree-connectors" aria-hidden="true">
+      <svg viewBox="0 0 1000 72" preserveAspectRatio="none">
+        {% set pod_count = cluster_pods|length %}
+        {% for pod in cluster_pods %}
+          {% set px = (((loop.index0 + 0.5) / pod_count) * 1000)|round(1) %}
+          <path d="M 500 0 C 500 38, {{ px }} 34, {{ px }} 72"
+                class="tree-edge tree-edge-{{ pod.state }}"
+                data-pod-edge="{{ pod.name }}"
+                fill="none" />
+        {% endfor %}
+      </svg>
+    </div>
+
+    <div class="pod-grid">
+      {% for pod in cluster_pods %}
+      <button type="button"
+              class="pod-card pod-{{ pod.state }}"
+              data-pod-select="{{ pod.name }}"
+              data-pod-service="{{ pod.service }}"
+              data-pod-state="{{ pod.state }}"
+              data-pod-faulty="{{ 'true' if pod.fault_nodes else 'false' }}"
+              data-tilt
+              aria-expanded="false"
+              aria-controls="pod-ast-view"
+              aria-label="Inspect {{ pod.name }} ({{ pod.service }}, {{ pod.status_label }})">
+        <div class="pod-card-top">
+          <span class="pod-ident">
+            <span class="pod-ring pod-ring-{{ pod.state }}" aria-hidden="true"></span>
+            <span class="pod-name">{{ pod.name }}</span>
+          </span>
+          <span class="badge {{ 'badge-bad' if pod.state == 'error' else ('badge-warn' if pod.state == 'warning' else 'badge-ok') }}">{{ pod.status_label }}</span>
+        </div>
+        <div class="pod-meta">
+          <span class="pod-service">{{ pod.service }}</span>
+          <span class="pod-node mono">{{ pod.node }}</span>
+        </div>
+        <dl class="pod-metrics">
+          <div><dt>Ready</dt><dd class="metric-val">{{ "yes" if pod.ready else "no" }}</dd></div>
+          <div><dt>Restarts</dt><dd class="metric-val">{{ pod.restarts }}</dd></div>
+          <div><dt>CPU</dt><dd class="metric-val">{{ pod.cpu_pct }}</dd></div>
+          <div><dt>p95</dt><dd class="metric-val">{{ pod.p95 }}</dd></div>
+          <div><dt>Error</dt><dd class="metric-val">{{ pod.error_pct }}</dd></div>
+        </dl>
+        <div class="pod-cta">Inspect AST <span aria-hidden="true">→</span></div>
+      </button>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+
+  <div id="pod-ast-view" class="ast-inspector" hidden>
+    <div class="ast-inspector-bar">
+      <div class="cluster">
+        <button type="button" class="btn-back" data-pod-back aria-label="Back to Cluster">
+          ← Back to Cluster
+        </button>
+        <nav class="ast-breadcrumb" aria-label="Breadcrumb">
+          <span>Cluster</span>
+          <span aria-hidden="true">/</span>
+          <strong data-selected-pod-name></strong>
+          <span class="subtle">(<span data-selected-pod-service></span>)</span>
+        </nav>
+      </div>
+      <div class="pod-tabs" role="tablist" aria-label="Pod switcher">
+        {% for pod in cluster_pods %}
+        <button type="button"
+                role="tab"
+                class="pod-tab pod-tab-{{ pod.state }}"
+                data-pod-select="{{ pod.name }}"
+                data-pod-service="{{ pod.service }}"
+                data-pod-state="{{ pod.state }}"
+                data-pod-faulty="{{ 'true' if pod.fault_nodes else 'false' }}"
+                aria-selected="false">
+          <span class="pod-ring pod-ring-{{ pod.state }}" aria-hidden="true"></span>
+          <span>{{ pod.name }}</span>
+        </button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div id="ast-panel-faulty" class="ast-panel">
+      {% set ast_panel_id = 'faulty' %}
+      {% set svg_override = svg %}
+      {% include "partials/astmap.html" %}
+    </div>
+    <div id="ast-panel-clean" class="ast-panel" hidden>
+      {% set ast_panel_id = 'clean' %}
+      {% set svg_override = svg_clean %}
+      {% include "partials/astmap.html" %}
+    </div>
+  </div>
+</section>
+
+<section id="service-health">
+  <h2>Service Health</h2>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Service health table">
+    <table>
+      <thead>
+        <tr>
+          <th>Service</th>
+          <th>Status</th>
+          <th>Container / Health</th>
+          <th>p95</th>
+          <th>Error %</th>
+          <th>CPU %</th>
+          <th>Memory</th>
+          <th>Dependencies</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for svc in services %}
+        <tr>
+          <td><strong>{{ svc.service }}</strong>{% if svc.replicas %} <span class="badge badge-muted">{{ svc.replicas }}</span>{% endif %}</td>
+          <td>
+            {% if svc.status_label == 'HEALTHY' %}
+              <span class="badge badge-ok">HEALTHY</span>
+            {% elif svc.status_label == 'DEGRADED' %}
+              <span class="badge badge-warn">DEGRADED</span>
+            {% elif svc.status_label in ('CRITICAL', 'DOWN') %}
+              <span class="badge badge-bad">{{ svc.status_label }}</span>
+            {% else %}
+              <span class="badge badge-muted">{{ svc.status_label }}</span>
+            {% endif %}
+          </td>
+          <td class="mono">{{ svc.state }} / {{ svc.health }}</td>
+          <td class="mono">{{ svc.p95 }}</td>
+          <td class="mono">{{ svc.error_pct }}</td>
+          <td class="mono">{{ svc.cpu_pct }}</td>
+          <td class="mono">{{ svc.mem_mb }}</td>
+          <td class="mono">{{ svc.deps }}</td>
+        </tr>
+        {% if svc.pods %}
+        <tr>
+          <td colspan="8" style="padding: 4px 12px 12px 24px;">
+            <table style="font-size: 12px;">
+              <thead>
+                <tr>
+                  <th>Pod</th>
+                  <th>Node</th>
+                  <th>Ready</th>
+                  <th>Restarts</th>
+                  <th>Image</th>
+                  <th>CPU %</th>
+                  <th>p95</th>
+                  <th>Error %</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for pod in svc.pods %}
+                <tr{% if pod.hot %} style="background: rgba(239, 68, 68, 0.18); color: #fca5a5;"{% endif %}>
+                  <td class="mono">{{ pod.name }}</td>
+                  <td class="mono">{{ pod.node }}</td>
+                  <td class="mono">{{ "yes" if pod.ready else "no" }}</td>
+                  <td class="mono">{{ pod.restarts }}</td>
+                  <td class="mono">{{ pod.image }}</td>
+                  <td class="mono">{{ pod.cpu_pct }}</td>
+                  <td class="mono">{{ pod.p95 }}</td>
+                  <td class="mono">{{ pod.error_pct }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </td>
+        </tr>
+        {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="alerts-feed">
+  <h2>Live Alerts Feed</h2>
+  {% if alerts %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Live alerts table">
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Service</th>
+          <th>Metric</th>
+          <th>Value / Baseline</th>
+          <th>Z</th>
+          <th>Incident</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for al in alerts %}
+        <tr>
+          <td class="mono">{{ al.ts }}</td>
+          <td>{{ al.service }}</td>
+          <td class="mono">{{ al.metric }}</td>
+          <td class="mono">{{ al.value }} / {{ al.baseline }}</td>
+          <td class="mono">{{ al.z }}</td>
+          <td>{% if al.incident_id %}<a href="/?incident_id={{ al.incident_id }}">#{{ al.incident_id }}</a>{% else %}-{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color: var(--muted);">No alerts recorded yet.</p>
+  {% endif %}
+</section>

@@ -87,6 +87,13 @@ def _is_health_ok(sample: Mapping[str, Any] | None) -> bool:
     return True
 
 
+def _is_starting(sample: Mapping[str, Any] | None) -> bool:
+    """Return True when sample is running and unhealthy only because health == 'starting'."""
+    if not sample:
+        return False
+    return str(sample.get("state")).strip().lower() == "running" and str(sample.get("health")).strip().lower() == "starting"
+
+
 def _sample_passes(sample: Mapping[str, Any] | None, baseline_p95: float | None) -> bool:
     """Check health, error_rate < 2% (skipped for non-HTTP services), cpu < 90 %, and (when baseline_p95 is known) p95 <= max(1.3x baseline, baseline + 25 ms)."""
     if not _is_health_ok(sample):
@@ -101,6 +108,10 @@ def _sample_passes(sample: Mapping[str, Any] | None, baseline_p95: float | None)
         return False
 
     cpu = _finite_float(sample.get("cpu"))
+    if sample.get("backend") == "k8s" and sample.get("http") and (
+        cpu is None or not sample.get("pods") or any(_finite_float(p.get("cpu")) is None for p in sample["pods"])
+    ):
+        return False
     if cpu is not None and cpu >= CPU_LIMIT:
         return False
 
@@ -246,7 +257,7 @@ def verify(
             sleep(poll_interval_s)
             settled += poll_interval_s
             last_sample = _fetch_sample(get_sample, service)
-            if not _is_health_ok(last_sample):
+            if not _is_health_ok(last_sample) and not _is_starting(last_sample):
                 break
 
         passed = _sample_passes(last_sample, base_p95)

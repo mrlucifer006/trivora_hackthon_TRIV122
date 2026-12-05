@@ -1,0 +1,47 @@
+<section id="incidents-list">
+  <h2>Active &amp; Past Incidents</h2>
+  {% if incidents %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Incident history table">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Service</th>
+          <th>Severity</th>
+          <th>State</th>
+          <th>MTTR</th>
+          <th>AI</th>
+          <th>Report</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for inc in incidents %}
+        <tr>
+          <th scope="row"><a href="/?incident_id={{ inc.id }}">#{{ inc.id }}</a></th>
+          <td>{{ inc.service }}</td>
+          <td>
+            <span class="badge {{ 'badge-bad' if inc.severity == 'critical' else 'badge-warn' }}">{{ inc.severity }}</span>
+          </td>
+          <td>
+            {% if inc.state == 'RESOLVED' %}
+              <span class="badge badge-ok">{{ inc.state }}</span>
+            {% elif inc.state in ('ESCALATED',) %}
+              <span class="badge badge-bad">{{ inc.state }}</span>
+            {% elif inc.state == 'AWAITING_APPROVAL' %}
+              <span class="badge badge-warn">{{ inc.state }}</span>
+            {% else %}
+              <span class="badge badge-info">{{ inc.state }}</span>
+            {% endif %}
+          </td>
+          <td class="mono">{{ inc.mttr }}</td>
+          <td>{{ 'AI' if inc.ai_available else 'Fallback' }}</td>
+          <td><a href="/incidents/{{ inc.id }}/report">Markdown</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color: var(--muted);">No incidents recorded yet.</p>
+  {% endif %}
+</section>

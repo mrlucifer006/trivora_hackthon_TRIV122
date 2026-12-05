@@ -121,16 +121,16 @@ def test_warning_then_critical_by_z_size():
         det = Detector(conn, {})
         t = _warmup(det, start=1000.0)
 
-        # Baseline cpu=10.0 -> floor std=1.0; cpu=13.5 -> z=3.5 (warning).
-        assert det.observe([_sample("api", cpu=13.5)], [], now=t + 5.0) == []
-        assert det.observe([_sample("api", cpu=13.5)], [], now=t + 10.0) == []
-        ids = det.observe([_sample("api", cpu=13.5)], [], now=t + 15.0)
+        # Baseline p95=0.1 -> floor std=0.01; p95=0.135 -> z=3.5 (warning).
+        assert det.observe([_sample("api", p95=0.135)], [], now=t + 5.0) == []
+        assert det.observe([_sample("api", p95=0.135)], [], now=t + 10.0) == []
+        ids = det.observe([_sample("api", p95=0.135)], [], now=t + 15.0)
         assert len(ids) == 1
         inc = db.query(conn, "SELECT * FROM incidents WHERE id = ?", (ids[0],))[0]
         assert inc["severity"] == "warning"
 
-        # Larger spike cpu=80.0 -> z=70 (critical) correlates and upgrades severity.
-        assert det.observe([_sample("api", cpu=80.0)], [], now=t + 20.0) == []
+        # Larger spike p95=0.5 -> z=40 (critical) correlates and upgrades severity.
+        assert det.observe([_sample("api", p95=0.5)], [], now=t + 20.0) == []
         inc = db.query(conn, "SELECT * FROM incidents WHERE id = ?", (ids[0],))[0]
         assert inc["severity"] == "critical"
     finally:
@@ -346,3 +346,41 @@ def test_hard_limit_breach_alerts_during_warmup_and_is_not_learned():
         assert all(v < 0.1 for _, v in det._windows.get(("api", "error_rate"), []))
     finally:
         conn.close()
+
+
+def test_cpu_z_breach_respects_min_abs_floor_and_hard_limit():
+    """CPU z-breach at 7.5% (2% baseline) does not alert, while >= 50% z-breach and 95% hard limit do."""
+    conn = db.connect(":memory:")
+    try:
+        det = Detector(conn, {})
+        t = 1000.0
+        for i in range(13):
+            t = 1000.0 + i * 5.0
+            assert det.observe([_sample("api", cpu=2.0)], [], now=t) == []
+
+        # z = (7.5 - 2.0) / 1.0 = 5.5 > 3.0, but 7.5 < 50.0 -> suppressed.
+        for i in range(1, 5):
+            assert det.observe([_sample("api", cpu=7.5)], [], now=t + i * 5.0) == []
+        assert db.query(conn, "SELECT * FROM incidents") == []
+
+        # z-breach >= 50.0 opens an incident.
+        t_hi = t + 25.0
+        assert det.observe([_sample("api", cpu=55.0)], [], now=t_hi) == []
+        assert det.observe([_sample("api", cpu=55.0)], [], now=t_hi + 5.0) == []
+        ids = det.observe([_sample("api", cpu=55.0)], [], now=t_hi + 10.0)
+        assert len(ids) == 1
+        assert db.query(conn, "SELECT metric FROM alerts WHERE incident_id = ?", (ids[0],))[0]["metric"] == "cpu"
+    finally:
+        conn.close()
+
+    # Hard limit at 95% alerts even without warm-up.
+    conn2 = db.connect(":memory:")
+    try:
+        det2 = Detector(conn2, {})
+        assert det2.observe([_sample("api", cpu=95.0)], [], now=1000.0) == []
+        assert det2.observe([_sample("api", cpu=95.0)], [], now=1005.0) == []
+        ids2 = det2.observe([_sample("api", cpu=95.0)], [], now=1010.0)
+        assert len(ids2) == 1
+        assert db.query(conn2, "SELECT severity FROM incidents WHERE id = ?", (ids2[0],))[0]["severity"] == "critical"
+    finally:
+        conn2.close()

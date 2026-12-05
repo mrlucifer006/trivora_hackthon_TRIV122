@@ -43,6 +43,13 @@ _cpu_fault_running = False
 _error_fault_on = False  # in-memory: a container restart clears it
 _db_fault_lock = threading.Lock()
 _db_fault_running = False  # set while the runaway rollup queries run inside postgres
+_crash_fault_lock = threading.Lock()
+_crash_fault_running = False
+_oom_fault_lock = threading.Lock()
+_oom_fault_running = False
+_leaked_report_cache: list[bytearray] = []
+_unready_fault_lock = threading.Lock()
+_unready_fault_on = False
 
 
 def get_api_version() -> str:
@@ -122,6 +129,23 @@ def run_analytics_rollup() -> None:
             _db_fault_running = False
 
 
+def crash_process_delayed() -> None:
+    """Sleep briefly so the HTTP response flushes, then terminate the process."""
+    time.sleep(0.5)
+    os._exit(1)
+
+
+def leak_report_cache() -> None:
+    """Simulate a cache leak by appending 16 MiB chunks to memory without bound."""
+    chunk_size = 16 * 1024 * 1024
+    while True:
+        buf = bytearray(chunk_size)
+        for offset in range(0, chunk_size, 4096):
+            buf[offset] = 1
+        _leaked_report_cache.append(buf)
+        time.sleep(0.2)
+
+
 def verify_internal_token(token: str | None) -> None:
     """Validate the internal Sentinel token for protected fault endpoints."""
     expected = os.environ.get("SENTINEL_TOKEN", "")
@@ -157,6 +181,9 @@ async def record_metrics(request: Request, call_next):
 @app.get("/health")
 def health():
     """Return service health after checking the PostgreSQL database."""
+    if _unready_fault_on:
+        logger.error("readiness fault active")
+        return JSONResponse(status_code=503, content={"status": "unhealthy"})
     try:
         check_db()
         return {"status": "ok", "version": get_api_version()}
@@ -229,6 +256,44 @@ def fault_db(x_sentinel_token: str | None = Header(default=None)):
     return {"status": "db_fault_started", "node": "run_analytics_rollup", "service": "postgres"}
 
 
+@app.post("/fault/crash")
+def fault_crash(x_sentinel_token: str | None = Header(default=None)):
+    """Log an error and terminate the process shortly after responding when authorized."""
+    global _crash_fault_running
+    verify_internal_token(x_sentinel_token)
+    with _crash_fault_lock:
+        if not _crash_fault_running:
+            _crash_fault_running = True
+            logger.error("simulated crash in process_report_batch")
+            threading.Thread(target=crash_process_delayed, daemon=True).start()
+    return {"status": "crash_fault_started", "node": "process_report_batch"}
+
+
+@app.post("/fault/oom")
+def fault_oom(x_sentinel_token: str | None = Header(default=None)):
+    """Simulate a cache leak in leak_report_cache when authorized by the internal token."""
+    global _oom_fault_running
+    verify_internal_token(x_sentinel_token)
+    with _oom_fault_lock:
+        if not _oom_fault_running:
+            _oom_fault_running = True
+            logger.error("starting memory leak in leak_report_cache node=leak_report_cache")
+            threading.Thread(target=leak_report_cache, daemon=True).start()
+    return {"status": "oom_fault_started", "node": "leak_report_cache"}
+
+
+@app.post("/fault/unready")
+def fault_unready(x_sentinel_token: str | None = Header(default=None)):
+    """Mark the service unready so /health returns 503 while /work keeps serving."""
+    global _unready_fault_on
+    verify_internal_token(x_sentinel_token)
+    with _unready_fault_lock:
+        if not _unready_fault_on:
+            _unready_fault_on = True
+            logger.error("readiness fault active")
+    return {"status": "unready_fault_started", "node": "health"}
+
+
 FAULT_PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Demo API - Fault Injection</title>
 <style>
@@ -253,6 +318,13 @@ input{width:100%;box-sizing:border-box}button{cursor:pointer;margin:6px 6px 0 0}
 <p>CPU burn in <code>process_report_batch</code> and errors in <code>run_work_query</code> at the same time: two red nodes on the AST map, one restart fixes both.</p>
 <button class="danger" onclick="inject('/fault/db')">F4: Database runaway query (needs approval)</button>
 <p>Two runaway rollup queries pin postgres CPU. Restarting postgres is a high-risk action, so Sentinel asks you to <b>Approve</b> or <b>Reject</b> it on the dashboard.</p>
+<h2>Cluster faults</h2>
+<button class="danger" onclick="inject('/fault/crash')">F5: Crash the process</button>
+<p>Logs an error and exits with code 1 so Kubernetes restarts the pod.</p>
+<button class="danger" onclick="inject('/fault/oom')">F6: Memory leak (OOMKilled)</button>
+<p>Allocates 16 MiB chunks every 0.2 s until the container exceeds its memory limit.</p>
+<button class="danger" onclick="inject('/fault/unready')">F7: Fail readiness</button>
+<p>Makes /health return 503 so the pod becomes NotReady while /work keeps serving.</p>
 <pre id="out" role="status"></pre>
 <script>
 const out = document.getElementById("out");

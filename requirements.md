@@ -269,12 +269,12 @@ The status of every requirement ID against the code that was actually built. "Pa
 | Requirement ID | Status | Where |
 |---|---|---|
 | F1 | Implemented | `scripts/demo.sh F1`; live MTTR 72–80 s, auto restart |
-| F2 | Partial | OOM/die Docker events are immediate critical alerts (`detector.py`), runbook RB-02/03; no leak demo |
-| F3 | Partial | `die` event → critical alert → restart rule; not a scripted demo |
+| F2 | Implemented (Kubernetes) | `k8s-demo.sh F6`: memory leak → OOMKilled → `oom` event → the leaking pod is replaced, live MTTR 56.1 s. In Docker mode the OOM event raises an alert but there is no scripted demo |
+| F3 | Implemented (Kubernetes) | `k8s-demo.sh F5`: process crash → `die` event → the crashed pod is replaced, live MTTR 86.1 s |
 | F4 | Implemented | `scripts/demo.sh F2` (api:v2 deploy); approved rollback, live MTTR ~106 s |
-| F5 | Partial | `sentinel.depends_on` correlation; any action on postgres is high risk → approval/escalation |
+| F5 | Partial | `sentinel.depends_on` correlation; any action on postgres is high risk → approval. `k8s-demo.sh F4` (runaway DB queries, PVC-backed Postgres) is wired up but not yet run live |
 | F6 | Descoped | Latency anomaly is detected, but scaling is descoped (implementation_plan.md §8) |
-| FR-3.1.1 – FR-3.1.5 | Implemented | `monitor.py` (Prometheus + Docker stats/logs/events), `detector.py`, dashboard |
+| FR-3.1.1 – FR-3.1.5 | Implemented | `monitor.py` (Prometheus + Docker stats/logs/events), `k8s.py` (pods, nodes, per-pod Prometheus metrics), `detector.py`, dashboard |
 | FR-3.2.1 – FR-3.2.4 | Implemented | `detector.py`: Z-score, 3-of-4 breach rule, warm-up and frozen baseline |
 | FR-3.3.1 – FR-3.3.5 | Implemented | `rca.py` evidence pack + cited claims; `depends_on` correlation; `astmap.py` |
 | FR-3.4.1 – FR-3.4.5 | Implemented | `governance.py` (allowlist, token approval, expiry), `executor.py`, audit table |
@@ -295,12 +295,12 @@ The status of every requirement ID against the code that was actually built. "Pa
 | ADV-4 | Partial | `depends_on` labels + AST node map |
 | ADV-5 | Implemented | Detect → diagnose → act → verify loop |
 | ADV-6, ADV-7 | Descoped | implementation_plan.md §8 |
-| ADV-8 | Partial | 14 runbooks indexed in Adaption, searched via `file_search` |
+| ADV-8 | Partial | 15 runbooks (RB-15 = worker node failure) indexed in Adaption, searched via `file_search` |
 | NFR-5.1.1 – NFR-5.1.3 | Implemented | `rca.py`, PDR.md as-built scope |
 | NFR-5.1.4 | Implemented | `scripts/eval_adaption.py` (300-case Invent set; 30-case run: 53.3% accuracy, 0 errors, 83.3% safe rate), `scripts/eval.py` |
 | NFR-5.1.5 | Implemented | Redaction, untrusted `<evidence>` block, `test_security.py` |
 | NFR-5.1.6 | Implemented | Allowlist, approval, AUTONOMY kill switch, max 2 attempts |
-| NFR-5.2.1, NFR-5.2.2 | Partial | Runs locally; Azure VM deployment (D4ads_v7) is pending |
+| NFR-5.2.1, NFR-5.2.2 | Partial | Runs locally on Docker Compose and on a 3-node kind Kubernetes cluster (3 api replicas; node failure F8 resolved automatically in 78.7 s). Cloud deployment (Azure) is pending |
 | NFR-5.2.3 – NFR-5.2.5 | Implemented | PDR.md; LLM fallback chain; verifier |
 | NFR-5.3.1 – NFR-5.3.6 | Implemented | PDR.md technology table, README |
 | D-6.1 | Implemented | Docker Compose stack |

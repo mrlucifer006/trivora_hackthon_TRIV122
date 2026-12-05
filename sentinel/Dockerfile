@@ -19,6 +19,7 @@ COPY requirements-sentinel.txt .
 RUN pip install --no-cache-dir -r requirements-sentinel.txt
 
 COPY sentinel/ ./sentinel/
+COPY demo-app/api/ /app/demo-app/api/
 
 EXPOSE 8080
 

@@ -176,3 +176,44 @@ def test_legacy_stack_info_drops_non_uuid_stack_id():
     assert info["id"] is None and info["stack_id"] is None
     ok = adaption_client._legacy_stack_info({"stack": "stack/sentinel-sre", "stack_id": "840c5c8b-317b-4413-87dd-7ad906c6911b"})
     assert ok["stack_id"] == "840c5c8b-317b-4413-87dd-7ad906c6911b"
+
+
+class _ResetStacks:
+    def __init__(self, entries, new_model_id="stack/sentinel-sre", fail_create=False):
+        self.entries, self.new_model_id, self.fail_create = entries, new_model_id, fail_create
+        self.deleted, self.created = [], []
+
+    def list(self):
+        return list(self.entries)
+
+    def delete(self, stack_id):
+        self.deleted.append(stack_id)
+
+    def create(self, **kw):
+        if self.fail_create:
+            raise RuntimeError("boom secret-key-123")
+        self.created.append(kw)
+        return SimpleNamespace(id="new-uuid", model_id=self.new_model_id)
+
+
+def test_reset_stack_memory_recreates_same_stack(monkeypatch):
+    monkeypatch.setenv("ADAPTION_STACK", "stack/sentinel-sre")
+    old = SimpleNamespace(id="old-uuid", model_id="stack/sentinel-sre", name="sentinel-sre", model="glm-5.3-flash",
+                          tools=[SimpleNamespace(server_label="slack")], agentic_memory=True, self_improvement=False)
+    other = SimpleNamespace(id="x", model_id="stack/other", name="other")
+    stacks = _ResetStacks([other, old])
+    res = adaption_client.reset_stack_memory(client=SimpleNamespace(stacks=stacks))
+    assert res == {"ok": True, "model_id": "stack/sentinel-sre"}
+    assert stacks.deleted == ["old-uuid"]
+    assert stacks.created == [{"name": "sentinel-sre", "model": "glm-5.3-flash", "tools": ["slack"],
+                               "agentic_memory": True, "self_improvement": False, "status": "active"}]
+
+
+def test_reset_stack_memory_failures_never_raise_or_leak(monkeypatch):
+    monkeypatch.setenv("ADAPTION_STACK", "stack/sentinel-sre")
+    assert adaption_client.reset_stack_memory(client=SimpleNamespace(stacks=_ResetStacks([])))["error"] == "stack not found"
+    old = SimpleNamespace(id="old", model_id="stack/sentinel-sre", name="sentinel-sre", model="m")
+    res = adaption_client.reset_stack_memory(client=SimpleNamespace(stacks=_ResetStacks([old], fail_create=True)))
+    assert res == {"ok": False, "error": "reset failed (RuntimeError)"}
+    res = adaption_client.reset_stack_memory(client=SimpleNamespace(stacks=_ResetStacks([old], new_model_id="stack/sentinel-sre-2")))
+    assert res["ok"] is False and "different model_id" in res["error"]

@@ -1,67 +1,89 @@
-<section id="astmap-section">
-  <h2>AST Node Map &amp; Service Dependencies</h2>
-  <div class="svg-wrap">
-    <svg xmlns="http://www.w3.org/2000/svg"
-         viewBox="0 0 {{ svg.width }} {{ svg.height }}"
-         width="100%"
-         style="min-width: 680px; max-height: 620px; display: block;">
-      <defs>
-        <marker id="ast-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
-          <polygon points="0 0, 8 3, 0 6" fill="#64748b" />
-        </marker>
-      </defs>
+{% set svg_model = svg_override if svg_override is defined else svg %}
+{% set ast_uid = ast_panel_id|default('astmap') %}
+<div class="ast-zoom-bar" role="group" aria-label="AST zoom controls">
+  <button type="button" class="ast-zoom-btn" data-ast-zoom="out" aria-label="Zoom out">Zoom out</button>
+  <button type="button" class="ast-zoom-btn" data-ast-zoom="in" aria-label="Zoom in">Zoom in</button>
+  <button type="button" class="ast-zoom-btn" data-ast-zoom="reset" aria-label="Reset zoom">Reset zoom</button>
+  <span class="ast-zoom-readout mono" data-ast-zoom-readout aria-live="polite">100%</span>
+</div>
+<div class="ast-canvas-wrap svg-wrap" tabindex="0" role="region" aria-label="Service AST call-graph and dependencies">
+  <svg xmlns="http://www.w3.org/2000/svg"
+       class="ast-svg"
+       viewBox="0 0 {{ svg_model.width }} {{ svg_model.height }}"
+       style="width: 1700px; height: auto; display: block;">
+    <defs>
+      <marker id="ast-arrow-ok-{{ ast_uid }}" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+        <polygon points="0 0, 8 3, 0 6" fill="#3DD6C4" />
+      </marker>
+      <marker id="ast-arrow-fail-{{ ast_uid }}" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+        <polygon points="0 0, 8 3, 0 6" fill="#E5484D" />
+      </marker>
+    </defs>
 
-      {% for edge in svg.edges %}
-      <line x1="{{ edge.x1 }}" y1="{{ edge.y1 }}"
-            x2="{{ edge.x2 }}" y2="{{ edge.y2 }}"
-            stroke="#475569" stroke-width="1.5" marker-end="url(#ast-arrow)" />
-      {% endfor %}
+    {% for edge in svg_model.edges %}
+    {% set mid_y = ((edge.y1 + edge.y2) / 2)|round(1) %}
+    <path d="M {{ edge.x1 }} {{ edge.y1 }} C {{ edge.x1 }} {{ mid_y }}, {{ edge.x2 }} {{ mid_y }}, {{ edge.x2 }} {{ edge.y2 }}"
+          class="ast-edge {{ 'ast-edge-fail' if edge.failed else 'ast-edge-ok' }}"
+          fill="none"
+          marker-end="url(#{{ 'ast-arrow-fail-' ~ ast_uid if edge.failed else 'ast-arrow-ok-' ~ ast_uid }})" />
+    {% endfor %}
 
-      {% for node in svg.nodes %}
-      <g>
-        <title>{{ node.name }} ({{ node.status_label }}): {{ node.doc }}{% if node.fault %} | Fault: {{ node.fault.fault_type }} {{ node.fault.metric_text }} at {{ node.fault.time_text }} ({{ node.fault.evidence_id }}){% endif %}</title>
-        <rect x="{{ node.x }}" y="{{ node.y }}"
-              width="{{ node.w }}" height="{{ node.h }}"
-              rx="8" ry="8"
-              fill="{{ '#450a0a' if node.failed else '#052e16' }}"
-              stroke="{{ '#ef4444' if node.failed else '#22c55e' }}"
-              stroke-width="2" />
-        <text x="{{ node.x + 10 }}" y="{{ node.y + 20 }}"
-              fill="#f8fafc" font-size="12" font-weight="700" font-family="system-ui, sans-serif">
-          {{ node.name|truncate(22, True, '…', 0) }}
-        </text>
-        <text x="{{ node.x + node.w - 10 }}" y="{{ node.y + 20 }}"
-              text-anchor="end"
-              fill="{{ '#fca5a5' if node.failed else '#86efac' }}"
-              font-size="10" font-weight="700" font-family="system-ui, sans-serif">
-          {{ node.status_label }}
-        </text>
-        {% for line in node.doc_lines %}
-        <text x="{{ node.x + 10 }}" y="{{ node.y + 38 + loop.index0 * 14 }}"
-              fill="#cbd5e1" font-size="10.5" font-family="system-ui, sans-serif">
-          {{ line }}
-        </text>
-        {% endfor %}
-        {% if node.fault %}
-        <text x="{{ node.x + 10 }}" y="{{ node.y + 74 }}"
-              fill="#fecaca" font-size="10" font-weight="600" font-family="ui-monospace, monospace">
-          {{ node.fault.fault_type }}: {{ node.fault.metric_text }}
-        </text>
-        <text x="{{ node.x + 10 }}" y="{{ node.y + 90 }}"
-              fill="#fca5a5" font-size="10" font-family="system-ui, sans-serif">
-          {{ node.fault.time_text }}
-        </text>
-        {% if node.fault.evidence_id %}
-        <a href="{{ '#evidence-' ~ node.fault.evidence_id if selected_incident_id and node.fault.incident_id == (selected_incident_id|string) else '/?incident_id=' ~ node.fault.incident_id ~ '#evidence-' ~ node.fault.evidence_id }}">
-          <text x="{{ node.x + 10 }}" y="{{ node.y + 108 }}"
-                fill="#93c5fd" font-size="10.5" font-weight="700" text-decoration="underline" font-family="ui-monospace, monospace">
-            Evidence {{ node.fault.evidence_id }}
-          </text>
-        </a>
-        {% endif %}
-        {% endif %}
-      </g>
+    {% for node in svg_model.nodes %}
+    <g class="ast-node {{ 'ast-node-fail' if node.failed else 'ast-node-ok' }}" style="--stagger: {{ loop.index0 }};">
+      <title>{{ node.name }} ({{ node.status_label }}): {{ node.doc }}{% if node.fault %} | Fault: {{ node.fault.fault_type }} {{ node.fault.metric_text }} at {{ node.fault.time_text }} ({{ node.fault.evidence_id }}){% endif %}</title>
+      <rect class="ast-node-box"
+            x="{{ node.x }}" y="{{ node.y }}"
+            width="{{ node.w }}" height="{{ node.h }}"
+            rx="10" ry="10"
+            fill="{{ 'rgba(229, 72, 77, 0.14)' if node.failed else 'rgba(16, 26, 38, 0.92)' }}"
+            stroke="{{ '#E5484D' if node.failed else '#3DD6C4' }}"
+            {% if node.failed %}stroke-dasharray="6 4"{% endif %}
+            stroke-width="{{ '2.2' if node.failed else '1.4' }}" />
+      <text x="{{ node.x + 12 }}" y="{{ node.y + 22 }}"
+            fill="#f1f5f9" font-size="12.5" font-weight="600"
+            font-family="'Barlow Semi Condensed', 'Public Sans', system-ui, sans-serif">
+        {{ node.name|truncate(20, True, '…', 0) }}
+      </text>
+      <rect x="{{ node.x + node.w - 64 }}" y="{{ node.y + 9 }}"
+            width="54" height="18" rx="4"
+            fill="{{ 'rgba(229, 72, 77, 0.25)' if node.failed else 'rgba(70, 201, 139, 0.16)' }}"
+            stroke="{{ '#E5484D' if node.failed else '#46C98B' }}" stroke-width="1" />
+      <text x="{{ node.x + node.w - 37 }}" y="{{ node.y + 21 }}"
+            text-anchor="middle"
+            fill="{{ '#fecaca' if node.failed else '#a7f3d0' }}"
+            font-size="9.5" font-weight="700"
+            font-family="'Public Sans', system-ui, sans-serif">
+        {{ node.status_label }}
+      </text>
+      {% for line in node.doc_lines %}
+      <text x="{{ node.x + 12 }}" y="{{ node.y + 42 + loop.index0 * 14 }}"
+            fill="#cbd5e1" font-size="10.5"
+            font-family="'Public Sans', system-ui, sans-serif">
+        {{ line }}
+      </text>
       {% endfor %}
-    </svg>
-  </div>
-</section>
+      {% if node.fault %}
+      <text x="{{ node.x + 12 }}" y="{{ node.y + 78 }}"
+            fill="#fecaca" font-size="10" font-weight="600"
+            font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+        {{ node.fault.fault_type }}: {{ node.fault.metric_text }}
+      </text>
+      <text x="{{ node.x + 12 }}" y="{{ node.y + 94 }}"
+            fill="#cbd5e1" font-size="10"
+            font-family="'Public Sans', system-ui, sans-serif">
+        {{ node.fault.time_text }}
+      </text>
+      {% if node.fault.evidence_id %}
+      <a href="/?incident_id={{ node.fault.incident_id }}#evidence-{{ node.fault.evidence_id }}">
+        <text x="{{ node.x + 12 }}" y="{{ node.y + 112 }}"
+              fill="#3DD6C4" font-size="10.5" font-weight="700" text-decoration="underline"
+              font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+          Evidence {{ node.fault.evidence_id }}
+        </text>
+      </a>
+      {% endif %}
+      {% endif %}
+    </g>
+    {% endfor %}
+  </svg>
+</div>

@@ -23,7 +23,7 @@ DEFAULT_BASE_URL = "https://api.prod.adaptionlabs.ai"
 DEFAULT_MODEL = "glm-5.3-flash"
 DEFAULT_CRITIC_MODEL = "deepseek-v4-flash"
 DEFAULT_STACK = "stack/sentinel-sre"
-DEFAULT_KB_DATASET_ID = "8def8c3c-00af-4226-b157-f6483d70bd04"
+DEFAULT_KB_DATASET_ID = "a21e754b-a02a-4285-9f93-39f06da1e41c"
 DEFAULT_EVAL_DATASET_ID = "9f413652-e1d3-4912-bdbe-6efbca811be5"
 CACHE_TTL_S = 60.0
 
@@ -199,6 +199,43 @@ def clear_cache() -> None:
     """Clear cached Adaption platform status entries."""
     with _CACHE_LOCK:
         _CACHE.clear()
+
+
+def reset_stack_memory(*, client: Any = None) -> dict[str, Any]:
+    """Clear the Detective stack's agentic memory; never raises.
+
+    Adaption has no API to delete memories (only the app UI), but memories belong
+    to a stack and a stack's model_id is derived from its name. Deleting the stack
+    and recreating it with the same name and settings keeps ADAPTION_STACK valid
+    with an empty memory.
+    """
+    try:
+        want = _config()["stack"]
+        c = client if client is not None else make_client()
+        st = next(
+            (s for s in (_stack_entries(c.stacks.list()) or []) if _attr(s, "model_id", "modelId") == want),
+            None,
+        )
+        if st is None:
+            return {"ok": False, "error": "stack not found"}
+        tools = [t if isinstance(t, str) else _attr(t, "server_label") for t in (_attr(st, "tools") or [])]
+        settings = {
+            "name": _attr(st, "name"),
+            "model": _attr(st, "model"),
+            "tools": [t for t in tools if t],
+            "agentic_memory": bool(_attr(st, "agentic_memory")),
+            "self_improvement": bool(_attr(st, "self_improvement")),
+        }
+        c.stacks.delete(_attr(st, "id"))
+        # shortcut: if create fails after delete the stack is gone; the Detective falls back to Adaption chat until it is recreated.
+        new = c.stacks.create(**settings, status="active")
+        clear_cache()
+        new_model_id = _attr(new, "model_id", "modelId")
+        if new_model_id != want:
+            return {"ok": False, "error": "stack recreated under a different model_id"}
+        return {"ok": True, "model_id": want}
+    except Exception as exc:
+        return {"ok": False, "error": f"reset failed ({type(exc).__name__})"}
 
 
 def make_client(*, api_key: str | None = None, base_url: str | None = None) -> Any:

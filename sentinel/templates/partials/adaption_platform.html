@@ -1,7 +1,7 @@
 <section id="adaption-platform">
   <h2>Adaption Platform</h2>
   <div class="grid-2">
-    <div>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Adaption status table">
       <table>
         <tbody>
           <tr>
@@ -20,6 +20,17 @@
                 <span class="badge badge-warn">Unavailable</span>
                 <span class="mono" style="color: var(--muted);">{{ stack.error }}</span>
               {% endif %}
+            </td>
+          </tr>
+          <tr>
+            <th>Agent memory</th>
+            <td>
+              <form method="post" action="/adaption/reset-memory" class="reset-memory-form"
+                    onsubmit="return confirm('Delete all Detective agentic memory? The stack is recreated with the same settings.');">
+                <input type="password" name="token" placeholder="Token" class="token-sync" aria-label="Operator token to reset agent memory" />
+                <button type="submit">Reset agent memory</button>
+              </form>
+              <span class="mono" style="color: var(--muted);">Clears what the Detective learned from past incidents, so the next debate starts fresh.</span>
             </td>
           </tr>
           <tr>
@@ -57,24 +68,26 @@
     <div>
       <h3>Per-Provider Calls &amp; Tokens</h3>
       {% if adaption_platform.providers %}
-      <table>
-        <thead>
-          <tr>
-            <th>Provider</th>
-            <th>Calls</th>
-            <th>Tokens</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for prov in adaption_platform.providers %}
-          <tr>
-            <td>{{ prov.provider }}</td>
-            <td class="mono">{{ prov.calls }}</td>
-            <td class="mono">{{ prov.tokens }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Provider usage table">
+        <table>
+          <thead>
+            <tr>
+              <th>Provider</th>
+              <th>Calls</th>
+              <th>Tokens</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for prov in adaption_platform.providers %}
+            <tr>
+              <td>{{ prov.provider }}</td>
+              <td class="mono">{{ prov.calls }}</td>
+              <td class="mono">{{ prov.tokens }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
       {% else %}
       <p style="color: var(--muted);">No AI debate calls recorded yet.</p>
       {% endif %}

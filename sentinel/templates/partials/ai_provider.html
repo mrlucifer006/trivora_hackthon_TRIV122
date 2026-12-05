@@ -1,7 +1,7 @@
-<div id="ai-provider-panel" class="provider-panel"{% if is_partial %} hx-swap-oob="outerHTML"{% endif %}>
+<section id="ai-provider-panel" class="provider-panel" aria-label="AI provider">
   <span class="provider-title">AI provider</span>
   <span class="badge badge-info">{{ ai_provider.provider }}</span>
   <span class="mono">{{ ai_provider.model }}</span>
-  <span class="mono" style="color: var(--muted);">Calls: {{ ai_provider.calls }}</span>
-  <span class="mono" style="color: var(--muted);">Tokens: {{ ai_provider.total_tokens }}</span>
-</div>
+  <span class="mono subtle">Calls: {{ ai_provider.calls }}</span>
+  <span class="mono subtle">Tokens: {{ ai_provider.total_tokens }}</span>
+</section>

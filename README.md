@@ -14,6 +14,8 @@ monitor (5 s) ─▶ detect (Z-score / events) ─▶ AI RCA (Detective + Critic
 
 - **Low-risk autonomous self-healing (`F1`):** CPU saturation on `api` triggers detection, evidence-cited AI diagnosis, automatic `restart_container`, 30 s verification, and `RESOLVED` state recording.
 - **High-risk human-in-the-loop (`F2`):** Deploying `api:v2` (50% HTTP 500s on `/work`) triggers diagnosis recommending `rollback_deployment`, which is held at `AWAITING_APPROVAL` until an operator approves via the dashboard or API with `SENTINEL_TOKEN`.
+- **Kubernetes mode (`SENTINEL_BACKEND=k8s`):** The same loop monitors a 3-node kind cluster: an `api` Deployment with 3 pods spread over 2 workers, and Postgres, Prometheus and Sentinel on the control-plane. Sentinel runs in-cluster under least-privilege RBAC and works per pod: it names the faulty replica, deletes only that pod (or every pod on a dead node), rolls Deployments back to a previous ReplicaSet, and reads node readiness. Faults **F1–F8** (CPU, bad deploy, multi-node, database, crash, OOM, readiness, worker node down) were run live: 7 resolved automatically with MTTR 50–86 s, and F2 was held for approval as designed. See `docs/GUIDE.md` §1.9.
+- **Dashboard:** a 3D Cluster → Pod → AST diagnostic tree. Faulty pods glow amber or crimson; click a pod to see its function call-graph with the failing function highlighted, zoom with the wheel or a pinch, and open the cited evidence. There is also a live Detective ↔ Critic debate, approvals and an audit trail.
 
 ---
 
@@ -68,7 +70,7 @@ monitor (5 s) ─▶ detect (Z-score / events) ─▶ AI RCA (Detective + Critic
 - **Adaption Platform Features Used, Data Sent, and Credits:**
   - **Features & Why:**
     - *Inference Stack (`stack/sentinel-sre`) with Agentic Memory (`agentic_memory=true`):* Gives the Detective cross-incident memory (`remember_outcome` posts a short summary after each `RESOLVED`/`ESCALATED` incident so recurring faults are recognized faster).
-    - *Knowledge Base `file_search` (`ADAPTION_KB_DATASET_ID=8def8c3c-00af-4226-b157-f6483d70bd04`):* Hybrid retrieval over SRE runbooks during Detective diagnosis, surfacing `kb_citations` in the dashboard.
+    - *Knowledge Base `file_search` (`ADAPTION_KB_DATASET_ID=a21e754b-a02a-4285-9f93-39f06da1e41c`):* Hybrid retrieval over SRE runbooks during Detective diagnosis, surfacing `kb_citations` in the dashboard.
     - *Multi-model Debate (`glm-5.3-flash` Detective + `deepseek-v4-flash` Critic):* Separates diagnosis generation from adversarial verification across two models.
     - *Invented Eval Dataset & SDK (`ADAPTION_EVAL_DATASET_ID=9f413652-e1d3-4912-bdbe-6efbca811be5`, official `adaption` SDK):* Downloads 300 synthetic SRE incidents (`datasets.download`), tracks dataset quality (`datasets.get_evaluation`), and feeds `scripts/eval_adaption.py` and the dashboard's `AI Evaluation` SVG charts and confusion table.
   - **What Data Is Sent:** Only **redacted** evidence packs (with connection strings, userinfo URLs, JWTs, Bearer tokens, API keys, secret JSON/KV fields, and email addresses stripped by `redact()`) and **redacted** short outcome summaries (`root_cause`, `action`, `verification result`, `MTTR`) are sent to `{ADAPTION_BASE_URL}`. Container credentials, raw `.env` secrets, and `ADAPTION_API_KEY` are never transmitted in prompts or rendered in UI/logs.
@@ -148,7 +150,18 @@ make test
    ```
    Incident, alert, diagnosis, action, verification, and audit state persists in SQLite on the `sentinel_data` volume.
 
-### 5. Evaluation and Teardown
+### 5. Kubernetes Mode (kind)
+
+```bash
+make k8s-up                      # 3-node kind cluster, images loaded, secret from .env, everything deployed
+make k8s-demo F=F1               # F1..F8; optional POD=<api pod> to target one replica
+make k8s-status                  # pods and nodes
+make k8s-down                    # delete the cluster
+```
+
+Dashboard: http://localhost:30080 · demo API and fault page: http://localhost:30800/fault. Requires Docker, `kind` and `kubectl`.
+
+### 6. Evaluation and Teardown
 
 ```bash
 make eval   # runs scripts/eval.py (F1 x 3, F2 x 3) and writes docs/evaluation.md
@@ -180,6 +193,7 @@ make down   # stops the sentinel Compose stack
 
 - **Cloud LLM data flow:** When `ADAPTION_API_KEY` is configured (or `LLM_PROVIDER=adaption`), redacted incident evidence is sent to Adaption's cloud API (`api.prod.adaptionlabs.ai`). Secrets matched by `redact()` are stripped before transmission, and `ADAPTION_API_KEY` is never logged or rendered.
 - **Public read endpoints and HTTP transport:** Action decisions (`POST /actions/{id}/decide` and `POST /api/actions/{id}/decide`) require `SENTINEL_TOKEN`, and the demo `/fault/cpu` endpoint is bound to `127.0.0.1:8000` and token-protected. However, the dashboard (`/`), HTMX partial (`/partials/dashboard`), incident JSON APIs (`/api/incidents`, `/api/incidents/{id}`), and Markdown report export (`/incidents/{id}/report`) do not require authentication and expose redacted incident log excerpts, debate turns, and incident metadata to any client that can reach port `8080`. Because the VM setup exposes port `8080` directly over HTTP, operator approval requests also send `SENTINEL_TOKEN` in plaintext; put an HTTPS reverse proxy with access control in front of Sentinel for long-lived or sensitive deployments.
+- **Kubernetes mode:** Sentinel's incident DB is on an `emptyDir` volume, so history resets when its pod restarts. Host Ollama is not reachable in-cluster, so the fallback is the rules engine. Kubernetes never rebalances pods by itself, which is why the F8 demo rebalances first. Automatic actions still need consensus and valid citations, so a run whose citations fail validation waits for approval.
 - **Direct Docker socket mount:** Sentinel mounts `/var/run/docker.sock` directly and relies on code-level `sentinel.managed=true` and `com.docker.compose.project=sentinel` checks rather than a Docker socket proxy.
 - **Requirement Deviations (Plan §6):**
   - **§3.2 "AI or statistical":** Anomaly detection uses statistical methods (rolling Z-score with a 3-of-4 breach rule), which the problem statement permits. Generative AI is used for root-cause investigation and remediation recommendation.

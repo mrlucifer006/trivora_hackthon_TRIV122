@@ -1,0 +1,59 @@
+<section id="incident-logs">
+  <header class="split">
+    <div>
+      <h2>Captured logs</h2>
+      {% if detail %}<p class="subtle">Redacted excerpts from incident #{{ detail.id }} · {{ detail.service }}</p>{% endif %}
+    </div>
+    {% if detail %}
+    <form method="get" action="/" class="log-picker">
+      <input type="hidden" name="page" value="logs" />
+      <label for="log-incident">Incident</label>
+      <select id="log-incident" name="incident_id">
+        {% if detail.id not in (incidents | map(attribute='id') | list) %}
+        <option value="{{ detail.id }}" selected>#{{ detail.id }} · {{ detail.service }}</option>
+        {% endif %}
+        {% for inc in incidents %}
+        <option value="{{ inc.id }}"{% if inc.id == detail.id %} selected{% endif %}>#{{ inc.id }} · {{ inc.service }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit">View logs</button>
+    </form>
+    {% endif %}
+  </header>
+
+  {% if detail %}
+  {% set log_entries = detail.evidence | selectattr('kind', 'equalto', 'log') | list %}
+  {% if log_entries %}
+  <ul class="event-list log-list" role="list">
+    {% for ev in log_entries %}
+    <li>
+      <div class="cluster mono"><span>{{ ev.ts }}</span><a href="/?incident_id={{ detail.id }}#evidence-{{ ev.id }}">[{{ ev.id }}]</a></div>
+      <pre>{{ ev.content }}</pre>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="subtle">No logs were captured for this incident.</p>
+  {% endif %}
+  {% else %}
+  <p class="subtle">Logs will appear when Sentinel records an incident.</p>
+  {% endif %}
+</section>
+
+{% if detail %}
+<section id="incident-timeline">
+  <div class="split">
+    <h2>Incident timeline</h2>
+    <a class="btn" href="/?incident_id={{ detail.id }}">Open incident</a>
+  </div>
+  {% if detail.timeline %}
+  <ol class="event-list" role="list">
+    {% for entry in detail.timeline %}
+    <li><span class="mono event-time">{{ entry.ts }}</span><span>{{ entry.event }}</span></li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="subtle">No timeline events recorded yet.</p>
+  {% endif %}
+</section>
+{% endif %}

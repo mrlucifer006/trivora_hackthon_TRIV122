@@ -17,6 +17,8 @@ MONITORED_METRICS = ("p95", "error_rate", "cpu", "mem")
 CRITICAL_EVENT_TYPES = frozenset({"die", "oom", "unhealthy"})
 # Absolute limits: values this bad are breaches even during warm-up and are never learned as baseline.
 HARD_LIMITS = {"error_rate": 0.10, "cpu": 90.0}
+# Ignore z-score spikes below this absolute floor so trivial idle noise (e.g. cpu 2%->7.5%) does not page.
+MIN_ABS_BY_METRIC = {"cpu": 50.0}
 MIN_STD_BY_METRIC = {
     "p95": 0.01,
     "error_rate": 0.005,
@@ -252,7 +254,7 @@ class Detector:
                     floor = max(MIN_STD_BY_METRIC.get(metric, 0.01), 0.1 * abs(mean))
                     eff_std = max(std, floor)
                     z = (val - mean) / eff_std
-                    is_breach = z > Z_THRESHOLD
+                    is_breach = z > Z_THRESHOLD and val >= MIN_ABS_BY_METRIC.get(metric, -math.inf)
                 hard = val >= HARD_LIMITS.get(metric, math.inf)
                 is_breach = is_breach or hard
                 if warmed_up or hard:

@@ -1,0 +1,10 @@
+[    2631ms] [VERBOSE] [DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o @ http://localhost:30080/:0
+[  114689ms] [ERROR] htmx:afterRequest @ https://unpkg.com/htmx.org@2.0.4:0
+[  114689ms] [ERROR] htmx:sendError @ https://unpkg.com/htmx.org@2.0.4:0
+[  114689ms] [ERROR] Failed to load resource: net::ERR_EMPTY_RESPONSE @ http://localhost:30080/partials/dashboard:0
+[  116690ms] [ERROR] htmx:afterRequest @ https://unpkg.com/htmx.org@2.0.4:0
+[  116691ms] [ERROR] htmx:sendError @ https://unpkg.com/htmx.org@2.0.4:0
+[  116691ms] [ERROR] Failed to load resource: net::ERR_EMPTY_RESPONSE @ http://localhost:30080/partials/dashboard:0
+[  118697ms] [ERROR] htmx:afterRequest @ https://unpkg.com/htmx.org@2.0.4:0
+[  118697ms] [ERROR] htmx:sendError @ https://unpkg.com/htmx.org@2.0.4:0
+[  118697ms] [ERROR] Failed to load resource: net::ERR_EMPTY_RESPONSE @ http://localhost:30080/partials/dashboard:0

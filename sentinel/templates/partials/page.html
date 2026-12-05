@@ -1,0 +1,4 @@
+{% set pages = {'overview': 'Overview', 'incidents': 'Incidents', 'analytics': 'Analytics', 'logs': 'Logs'} %}
+{% set requested_page = request.query_params.get('page') %}
+{% set incident_requested = request.query_params.get('incident_id') is not none %}
+{% set page = requested_page if requested_page in pages else ('incidents' if incident_requested else 'overview') %}

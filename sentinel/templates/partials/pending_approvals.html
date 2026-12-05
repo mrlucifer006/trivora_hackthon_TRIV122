@@ -1,0 +1,20 @@
+{% if pending_approvals %}
+<section id="pending-approvals" class="approval-panel" aria-labelledby="approval-heading">
+  <h2 id="approval-heading">Approval needed ({{ pending_approvals|length }})</h2>
+  <ul class="event-list" role="list">
+    {% for pa in pending_approvals %}
+    <li class="split">
+      <div class="cluster">
+        <a href="/?incident_id={{ pa.incident_id }}">Incident #{{ pa.incident_id }} · {{ pa.service }}</a>
+        <span class="mono">{{ pa.type }}({{ pa.target }})</span>
+        <span class="badge {{ 'badge-bad' if pa.risk == 'high' else 'badge-ok' }}">{{ pa.risk }} risk</span>
+        {% if pa.expires_in_s is not none %}
+        <span class="subtle">Expires in {{ pa.expires_in_s }}s</span>
+        {% endif %}
+      </div>
+      {{ decision_forms(pa.id) }}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -21,6 +22,7 @@ from typing import Any, Callable
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from sentinel import adaption_client, astmap, db, detector, executor, governance, monitor, rca, verifier
@@ -30,6 +32,8 @@ logger = logging.getLogger("sentinel.app")
 TEMPLATES_DIR = Path(__file__).with_name("templates")
 DEFAULT_POLL_INTERVAL_S = 5.0
 DEFAULT_DEPLOY_WAIT_S = 30.0
+DEFAULT_VERIFY_READY_S = 30.0
+DEFAULT_VERIFY_SETTLE_S = 15.0
 OWN_ACTION_SUPPRESS_S = 30.0
 METRIC_WINDOW_LEN = 24
 
@@ -79,6 +83,19 @@ def _finite_float(val: Any) -> float | None:
     except (TypeError, ValueError, OverflowError):
         return None
     return num if math.isfinite(num) else None
+
+
+def _env_nonneg_float(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = float(raw)
+    except ValueError:
+        return default
+    if not math.isfinite(val) or val < 0:
+        return default
+    return val
 
 
 def _finite_int(val: Any) -> int | None:
@@ -250,14 +267,16 @@ def _select_log_snippets(raw_logs: list[str], max_items: int) -> list[str]:
         line = raw_logs[i]
         if "Traceback (most recent call last):" in line:
             tb_lines = [line]
+            pod_prefix = line.partition("] ")[0] + "] " if line.startswith("[") and "] " in line else ""
             i += 1
-            while i < n and (
-                raw_logs[i].startswith((" ", "\t"))
-                or "Error:" in raw_logs[i]
-                or "Exception:" in raw_logs[i]
-            ):
-                tb_lines.append(raw_logs[i])
-                if not raw_logs[i].startswith((" ", "\t")):
+            while i < n:
+                if pod_prefix and raw_logs[i].startswith("[") and not raw_logs[i].startswith(pod_prefix):
+                    break
+                frame = raw_logs[i].removeprefix(pod_prefix)
+                if not (frame.startswith((" ", "\t")) or "Error:" in frame or "Exception:" in frame):
+                    break
+                tb_lines.append(frame)
+                if not frame.startswith((" ", "\t")):
                     i += 1
                     break
                 i += 1
@@ -295,6 +314,8 @@ class SentinelEngine:
         logs_fn: Callable[[str, int], list[str]] | None = None,
         events_fn: Callable[[float], list[dict[str, Any]]] | None = None,
         deps_fn: Callable[[], dict[str, list[str]]] | None = None,
+        images_fn: Callable[[], dict[str, str]] | None = None,
+        replay_approved: bool = True,
         verify_sleep: Callable[[float], Any] = time.sleep,
         poll_interval_s: float = DEFAULT_POLL_INTERVAL_S,
         deploy_wait_s: float = DEFAULT_DEPLOY_WAIT_S,
@@ -316,12 +337,18 @@ class SentinelEngine:
         self._custom_logs = logs_fn
         self._custom_events = events_fn
         self._custom_deps = deps_fn
+        self._custom_images = images_fn
+        self._replay_approved = replay_approved
         self.verify_sleep = verify_sleep
         self.poll_interval_s = float(poll_interval_s)
         self.deploy_wait_s = float(deploy_wait_s)
         self.spawn_workers = spawn_workers
 
-        self.deps: dict[str, list[str]] = self.deps_fn()
+        try:
+            self.deps: dict[str, list[str]] = self.deps_fn()
+        except Exception as exc:
+            logger.warning("Initial dependency fetch failed (%s)", type(exc).__name__)
+            self.deps = {}
         self.detector = detector.Detector(self.conn, self.deps)
         self.ast_graph = astmap.build(self.api_source_dir)
 
@@ -366,14 +393,22 @@ class SentinelEngine:
             pass
 
     def sample_fn(self) -> list[dict[str, Any]]:
-        if self._custom_sample is not None:
-            return list(self._custom_sample())
-        return monitor.sample(self.prom_url, self.docker_client)
+        try:
+            if self._custom_sample is not None:
+                return list(self._custom_sample())
+            return monitor.sample(self.prom_url, self.docker_client)
+        except Exception as exc:
+            logger.warning("Sample fetch failed (%s)", type(exc).__name__)
+            return []
 
     def logs_fn(self, service: str, tail: int = 100) -> list[str]:
-        if self._custom_logs is not None:
-            return list(self._custom_logs(service, tail))
-        return monitor.logs(self.docker_client, service, tail=tail)
+        try:
+            if self._custom_logs is not None:
+                return list(self._custom_logs(service, tail))
+            return monitor.logs(self.docker_client, service, tail=tail)
+        except Exception as exc:
+            logger.warning("Log fetch failed (%s)", type(exc).__name__)
+            return []
 
     def events_fn(self, since: float) -> list[dict[str, Any]]:
         if self._custom_events is not None:
@@ -406,16 +441,23 @@ class SentinelEngine:
         finally:
             self.suppress_events(target, OWN_ACTION_SUPPRESS_S)
 
-    def _update_image_history(self, ts: float) -> None:
+    def _current_images(self) -> list[tuple[str, str | None]]:
+        if self._custom_images is not None:
+            return list(self._custom_images().items())
         if self.docker_client is None:
-            return
+            return []
+        return [
+            (monitor._service_name(c), _container_image_tag(c))
+            for c in monitor._managed_containers(self.docker_client)
+        ]
+
+    def _update_image_history(self, ts: float) -> None:
         try:
-            containers = monitor._managed_containers(self.docker_client)
-        except Exception:
+            current = self._current_images()
+        except Exception as exc:
+            logger.warning("Image history fetch failed (%s)", type(exc).__name__)
             return
-        for container in containers:
-            svc = monitor._service_name(container)
-            tag = _container_image_tag(container)
+        for svc, tag in current:
             if not svc or not tag:
                 continue
             hist = self._image_history[svc]
@@ -501,7 +543,7 @@ class SentinelEngine:
 
         has_pack = any(
             k in existing_kinds
-            for k in ("metric_window", "image_history", "dependency_status", "log")
+            for k in ("metric_window", "pods", "image_history", "dependency_status", "log")
         )
         if refresh or not has_pack:
             new_items: list[tuple[str, str]] = []
@@ -539,6 +581,27 @@ class SentinelEngine:
                 metric_summary = f"{service} window: no recent metric samples"
             new_items.append(("metric_window", metric_summary))
 
+            sample = self.latest_samples.get(service) or {}
+            pods = sample.get("pods")
+            if pods is not None:
+                if len(pods) > 6:
+                    pods = sorted(pods, key=lambda p: (not p.get("ready"), (p.get("cpu") or 0) >= 90,
+                                                       p.get("error_rate") or 0, p.get("cpu") or 0), reverse=True)
+                pod_parts = [
+                    f"{p.get('name')}(node={p.get('node')}{' (NotReady)' if p.get('node_ready') is False else ''}, "
+                    f"ready={p.get('ready')}, restarts={p.get('restarts')}, "
+                    f"cpu={_fmt_num(p.get('cpu'), '%')}, p95={_fmt_num(p.get('p95'))}, "
+                    f"error_rate={_fmt_num(p.get('error_rate'), digits=3)})"
+                    for p in pods[:6]
+                ]
+                replicas = sample.get("replicas")
+                not_ready_nodes = sample.get("nodes_not_ready") or []
+                not_ready_suffix = f" NotReady nodes: {', '.join(not_ready_nodes)}" if not_ready_nodes else ""
+                new_items.append((
+                    "pods",
+                    f"{service} pods (ready {replicas}): " + ("; ".join(pod_parts) or "none") + not_ready_suffix,
+                ))
+
             hist = self._image_history.get(service, [])
             if hist:
                 tags_str = " -> ".join(f"{tag} ({_fmt_ts(t)})" for t, tag in hist)
@@ -566,8 +629,11 @@ class SentinelEngine:
 
             recent_evs = list(self._recent_events.get(service, ()))
             if recent_evs and (refresh or "event" not in existing_kinds):
-                ev_str = "; ".join(f"{e['type']}@{_fmt_ts(e['ts'])}" for e in recent_evs[-4:])
-                new_items.append(("docker_event", f"{service} docker events: {ev_str}"))
+                source = "k8s" if any(e.get("pod") for e in recent_evs) else "docker"
+                ev_str = "; ".join(
+                    f"{e.get('pod', '')} {e['type']}@{_fmt_ts(e['ts'])}".strip() for e in recent_evs[-4:]
+                )
+                new_items.append((f"{source}_event", f"{service} {source} events: {ev_str}"))
 
             if refresh:
                 remaining_slots = max(0, rca.MAX_EVIDENCE_ITEMS - len(new_items) - 2)
@@ -778,6 +844,12 @@ class SentinelEngine:
                     get_sample,
                     baseline,
                     sleep=self.verify_sleep,
+                    readiness_timeout_s=_env_nonneg_float(
+                        "SENTINEL_VERIFY_READY_S", DEFAULT_VERIFY_READY_S
+                    ),
+                    settle_s=_env_nonneg_float(
+                        "SENTINEL_VERIFY_SETTLE_S", DEFAULT_VERIFY_SETTLE_S
+                    ),
                 )
                 if passed:
                     return
@@ -859,7 +931,7 @@ class SentinelEngine:
             pack_ids = [
                 int(r["id"])
                 for r in ev_rows
-                if r["kind"] in ("metric_window", "image_history", "dependency_status", "log")
+                if r["kind"] in ("metric_window", "pods", "image_history", "dependency_status", "log")
             ]
             last_ev_id = max(pack_ids) if pack_ids else 0
 
@@ -973,7 +1045,7 @@ class SentinelEngine:
         finally:
             self._remember_terminal_incidents([incident_id])
 
-    def _resume_incident(self, inc: sqlite3.Row, now: float) -> None:
+    def _resume_incident(self, inc: sqlite3.Row, now: float, *, startup: bool = False) -> None:
         inc_id = int(inc["id"])
         state = str(inc["state"])
         service = str(inc["service"])
@@ -1142,6 +1214,23 @@ class SentinelEngine:
             if approved:
                 act = approved[0]
                 act_id = int(act["id"])
+                if not self._replay_approved:
+                    if startup:
+                        # Deleting another pod or rolling back twice can undo the approved remediation.
+                        reason = "Interrupted Kubernetes action has an unknown outcome. Inspect the workload before retrying."
+                        with governance._transaction(self.conn):
+                            changed = self.conn.execute(
+                                "UPDATE actions SET status = 'FAILED', result = ? WHERE id = ? AND status = 'APPROVED'",
+                                (reason, act_id),
+                            )
+                            if changed.rowcount:
+                                governance._escalate_incident(self.conn, inc_id, now, in_tx=True)
+                                governance._record_timeline(self.conn, inc_id, reason, now, in_tx=True)
+                                governance._record_audit(
+                                    self.conn, actor="sentinel", action=act["type"], target=act["target"],
+                                    reason=reason, outcome="escalated", ts=now, in_tx=True,
+                                )
+                    return
                 reconciled = self._reconcile_approved_action(act)
                 if reconciled is not None:
                     with governance._transaction(self.conn):
@@ -1262,7 +1351,7 @@ class SentinelEngine:
                 "SELECT * FROM incidents WHERE state NOT IN ('RESOLVED', 'ESCALATED') ORDER BY id ASC",
             )
         for inc in unfinished:
-            self._resume_incident(inc, ts)
+            self._resume_incident(inc, ts, startup=True)
 
     def step(self, now: float | None = None) -> list[int]:
         """Run one 5s monitor -> detect -> diagnose -> govern -> execute -> verify tick."""
@@ -1274,34 +1363,42 @@ class SentinelEngine:
         governance.expire(self.conn, ts)
         self._remember_terminal_incidents()
 
-        if not self.deps:
-            fetched_deps = self.deps_fn()
-            if fetched_deps:
+        if not self.deps or self._custom_deps is not None:
+            try:
+                fetched_deps = self.deps_fn()
+            except Exception as exc:
+                logger.warning("Dependency refresh failed (%s)", type(exc).__name__)
+            else:
                 self.deps = fetched_deps
                 self.detector.deps = fetched_deps
 
         samples = self.sample_fn()
+        self.latest_samples = {s["service"]: s for s in samples if s.get("service")}
         for sample in samples:
             svc = str(sample.get("service") or "").strip()
             if svc:
-                self.latest_samples[svc] = sample
                 self._metric_windows[svc].append((ts, sample))
 
         self._update_image_history(ts)
 
-        since = (ts - self.poll_interval_s) if self._last_event_ts is None else self._last_event_ts
-        raw_events = self.events_fn(since)
-        self._last_event_ts = ts
+        if self._last_event_ts is None:
+            self._last_event_ts = ts - self.poll_interval_s
+        try:
+            raw_events = self.events_fn(self._last_event_ts)
+            self._last_event_ts = ts
+        except Exception as exc:
+            logger.warning("Events fetch failed (%s)", type(exc).__name__)
+            raw_events = []
 
         filtered_events: list[dict[str, Any]] = []
         for ev in raw_events:
             svc = str(ev.get("service") or "").strip()
             ev_ts = float(ev.get("ts") if ev.get("ts") is not None else ts)
-            if svc and ev_ts <= self._suppressed_until.get(svc, 0.0):
+            if svc and not ev.get("pod") and ev_ts <= self._suppressed_until.get(svc, 0.0):
                 continue
             filtered_events.append(ev)
             if svc:
-                self._recent_events[svc].append({"ts": ev_ts, "type": str(ev.get("type") or "")})
+                self._recent_events[svc].append({"ts": ev_ts, "type": str(ev.get("type") or ""), "pod": ev.get("pod") or ""})
 
         with governance._DB_LOCK:
             new_incidents = self.detector.observe(samples, filtered_events, now=ts)
@@ -1451,12 +1548,12 @@ class SentinelEngine:
                 }
         return faults
 
-    def _build_svg_model(self) -> dict[str, Any]:
+    def _build_svg_model(self, *, include_faults: bool = True) -> dict[str, Any]:
         """Compute coordinates and labels for the server-rendered AST SVG tree."""
         raw_nodes = list(self.ast_graph.get("nodes") or [])
         raw_edges = list(self.ast_graph.get("edges") or [])
         node_map = {n["id"]: n for n in raw_nodes}
-        faults = self._active_faults_by_node()
+        faults = self._active_faults_by_node() if include_faults else {}
 
         adj: dict[str, list[str]] = defaultdict(list)
         for src, dst in raw_edges:
@@ -1530,13 +1627,16 @@ class SentinelEngine:
             cur_y += row_h + v_gap
 
         svg_h = max(240, cur_y - v_gap + pad_y)
-        svg_edges: list[dict[str, int]] = []
+        svg_edges: list[dict[str, Any]] = []
         for src, dst in raw_edges:
             if src in positioned and dst in positioned:
                 s = positioned[src]
                 d = positioned[dst]
                 svg_edges.append(
                     {
+                        "from_id": src,
+                        "to_id": dst,
+                        "failed": bool(s["failed"] or d["failed"]),
                         "x1": s["x"] + s["w"] // 2,
                         "y1": s["y"] + s["h"],
                         "x2": d["x"] + d["w"] // 2,
@@ -1755,10 +1855,35 @@ class SentinelEngine:
                 elif open_for_svc:
                     sevs = {str(r["severity"]) for r in open_for_svc}
                     status_label = "CRITICAL" if "critical" in sevs else "DEGRADED"
-                elif err is not None and float(err) >= 0.05:
+                elif health == "starting" or (err is not None and float(err) >= 0.05):
                     status_label = "DEGRADED"
                 else:
                     status_label = "HEALTHY"
+
+            pods_view: list[dict[str, Any]] = []
+            for p in (s.get("pods") if s else None) or []:
+                cpu_val = _finite_float(p.get("cpu"))
+                err_val = _finite_float(p.get("error_rate"))
+                node_label = str(p.get("node") or "-")
+                if p.get("node_ready") is False:
+                    node_label += " (NotReady)"
+                pods_view.append(
+                    {
+                        "name": str(p.get("name") or "-"),
+                        "node": node_label,
+                        "ready": bool(p.get("ready")),
+                        "restarts": int(p.get("restarts") or 0),
+                        "image": str(p.get("image") or "-"),
+                        "cpu_pct": _fmt_num(p.get("cpu"), "%", digits=1),
+                        "p95": _fmt_num(p.get("p95"), "s", digits=3),
+                        "error_pct": _fmt_num(p.get("error_rate"), "%", scale=100.0, digits=1),
+                        "hot": (
+                            not bool(p.get("ready"))
+                            or (cpu_val is not None and cpu_val >= 90.0)
+                            or (err_val is not None and err_val >= 0.05)
+                        ),
+                    }
+                )
 
             services_view.append(
                 {
@@ -1766,6 +1891,8 @@ class SentinelEngine:
                     "status_label": status_label,
                     "state": s.get("state", "-") if s else "-",
                     "health": s.get("health", "-") if s else "-",
+                    "replicas": s.get("replicas") if s else None,
+                    "pods": pods_view,
                     "p95": _fmt_num(s.get("p95"), "s", digits=3) if s else "-",
                     "error_pct": _fmt_num(s.get("error_rate"), "%", scale=100.0, digits=1) if s else "-",
                     "cpu_pct": _fmt_num(s.get("cpu"), "%", digits=1) if s else "-",
@@ -1844,6 +1971,122 @@ class SentinelEngine:
         ai_evaluation = self._build_ai_evaluation_view(platform_status)
 
         pol = governance.load_policy()
+        active_faults = self._active_faults_by_node()
+        fault_node_ids = sorted(active_faults.keys())
+        svc_has_fault: dict[str, bool] = {}
+        for svc in all_services:
+            if svc == "api":
+                svc_has_fault[svc] = any(
+                    nid == "service:api" or nid.startswith("func:") for nid in active_faults
+                )
+            else:
+                svc_has_fault[svc] = f"service:{svc}" in active_faults
+
+        cluster_pods: list[dict[str, Any]] = []
+        for svc_view in services_view:
+            svc_name = svc_view["service"]
+            svc_status = svc_view["status_label"]
+            raw_pods = svc_view["pods"]
+            has_svc_fault = svc_has_fault.get(svc_name, False)
+            if raw_pods:
+                own_signals = [
+                    (
+                        p,
+                        bool(p["hot"]) or not bool(p["ready"]),
+                        not (bool(p["hot"]) or not bool(p["ready"])) and int(p["restarts"]) > 0,
+                    )
+                    for p in raw_pods
+                ]
+                any_own = any(own_err or own_warn for _, own_err, own_warn in own_signals)
+                svc_wide_fault = (
+                    not any_own
+                    and (svc_status in ("CRITICAL", "DOWN", "DEGRADED") or has_svc_fault)
+                )
+                for p, own_err, own_warn in own_signals:
+                    if any_own:
+                        pod_state = "error" if own_err else ("warning" if own_warn else "ok")
+                    elif svc_wide_fault:
+                        pod_state = "warning"
+                    else:
+                        pod_state = "ok"
+                    pod_faulty = pod_state in ("warning", "error")
+                    cluster_pods.append(
+                        {
+                            "name": p["name"],
+                            "service": svc_name,
+                            "node": p["node"],
+                            "ready": bool(p["ready"]),
+                            "restarts": int(p["restarts"]),
+                            "cpu_pct": p["cpu_pct"],
+                            "p95": p["p95"],
+                            "error_pct": p["error_pct"],
+                            "hot": bool(p["hot"]),
+                            "state": pod_state,
+                            "status_label": (
+                                "ERROR" if pod_state == "error"
+                                else ("WARNING" if pod_state == "warning" else "HEALTHY")
+                            ),
+                            "is_pseudo": False,
+                            "fault_nodes": fault_node_ids if pod_faulty else [],
+                        }
+                    )
+            else:
+                s = self.latest_samples.get(svc_name)
+                cpu_val = _finite_float(s.get("cpu")) if s else None
+                err_val = _finite_float(s.get("error_rate")) if s else None
+                is_running = (
+                    s is not None
+                    and str(s.get("state") or "unknown").lower() == "running"
+                    and str(s.get("health") or "none").lower() != "unhealthy"
+                )
+                is_hot = (
+                    not is_running
+                    or (cpu_val is not None and cpu_val >= 90.0)
+                    or (err_val is not None and err_val >= 0.05)
+                )
+                is_err = is_hot or not is_running or svc_status in ("CRITICAL", "DOWN")
+                is_warn = not is_err and (svc_status == "DEGRADED" or has_svc_fault)
+                pod_state = "error" if is_err else ("warning" if is_warn else "ok")
+                pod_faulty = pod_state in ("warning", "error")
+                cluster_pods.append(
+                    {
+                        "name": svc_name,
+                        "service": svc_name,
+                        "node": "docker",
+                        "ready": is_running,
+                        "restarts": 0,
+                        "cpu_pct": svc_view["cpu_pct"],
+                        "p95": svc_view["p95"],
+                        "error_pct": svc_view["error_pct"],
+                        "hot": is_hot,
+                        "state": pod_state,
+                        "status_label": (
+                            "ERROR" if pod_state == "error"
+                            else ("WARNING" if pod_state == "warning" else "HEALTHY")
+                        ),
+                        "is_pseudo": True,
+                        "fault_nodes": fault_node_ids if pod_faulty else [],
+                    }
+                )
+
+        total_pods = len(cluster_pods)
+        working_pods = sum(1 for p in cluster_pods if p["ready"])
+        if any(s["status_label"] in ("CRITICAL", "DOWN") for s in services_view) or any(
+            p["state"] == "error" for p in cluster_pods
+        ):
+            cluster_health = "CRITICAL"
+        elif any(s["status_label"] == "DEGRADED" for s in services_view) or any(
+            p["state"] == "warning" for p in cluster_pods
+        ):
+            cluster_health = "DEGRADED"
+        else:
+            cluster_health = "HEALTHY"
+
+        active_incidents_count = sum(
+            1 for r in incidents_raw if r["state"] not in _TERMINAL_STATES
+        )
+        active_alerts_count = len(alerts_view)
+
         return {
             "autonomy_on": governance._is_autonomy_on(pol),
             "ai_provider": ai_provider,
@@ -1855,6 +2098,12 @@ class SentinelEngine:
             "services": services_view,
             "alerts": alerts_view,
             "incidents": incidents_view,
+            "cluster_pods": cluster_pods,
+            "working_pods": working_pods,
+            "total_pods": total_pods,
+            "cluster_health": cluster_health,
+            "active_incidents_count": active_incidents_count,
+            "active_alerts_count": active_alerts_count,
             "pending_approvals": [
                 {
                     "id": int(r["id"]),
@@ -1869,7 +2118,8 @@ class SentinelEngine:
             ],
             "selected_incident_id": detail["id"] if detail else None,
             "detail": detail,
-            "svg": self._build_svg_model(),
+            "svg": self._build_svg_model(include_faults=True),
+            "svg_clean": self._build_svg_model(include_faults=False),
         }
 
     def _eval_unavailable(
@@ -2304,6 +2554,25 @@ class SentinelEngine:
         }
 
 
+def _make_engine(conn: sqlite3.Connection) -> "SentinelEngine":
+    """Docker Compose backend by default; SENTINEL_BACKEND=k8s monitors a Kubernetes namespace."""
+    if os.environ.get("SENTINEL_BACKEND", "docker").strip().lower() == "k8s":
+        from sentinel import k8s
+
+        cluster = k8s.Cluster.from_env()
+        return SentinelEngine(
+            conn,
+            sample_fn=cluster.sample,
+            logs_fn=cluster.logs,
+            events_fn=cluster.events,
+            deps_fn=cluster.dependencies,
+            images_fn=cluster.image_tags,
+            execute_fn=cluster.execute,
+            replay_approved=False,
+        )
+    return SentinelEngine(conn, docker_client=_make_docker_client())
+
+
 def _make_docker_client() -> Any:
     try:
         import docker
@@ -2333,7 +2602,7 @@ def create_app(
                 db_path = os.environ.get("SENTINEL_DB", "sentinel.db")
                 db_conn = db.connect(db_path)
                 owns_conn = True
-            eng = SentinelEngine(db_conn, docker_client=_make_docker_client())
+            eng = _make_engine(db_conn)
             app_instance.state.engine = eng
         if enable_loop:
             eng.start()
@@ -2345,6 +2614,9 @@ def create_app(
                 await asyncio.to_thread(eng.conn.close)
 
     fastapi_app = FastAPI(title="Project Sentinel", lifespan=lifespan)
+    static_dir = Path(__file__).with_name("static")
+    if static_dir.is_dir():
+        fastapi_app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
     if engine is not None:
         fastapi_app.state.engine = engine
     elif conn is not None:
@@ -2354,7 +2626,7 @@ def create_app(
         eng = getattr(fastapi_app.state, "engine", None)
         if eng is None:
             db_path = os.environ.get("SENTINEL_DB", "sentinel.db")
-            eng = SentinelEngine(db.connect(db_path), docker_client=_make_docker_client())
+            eng = _make_engine(db.connect(db_path))
             fastapi_app.state.engine = eng
         return eng
 
@@ -2434,6 +2706,48 @@ def create_app(
     @fastapi_app.post("/api/actions/{action_id}/decide")
     async def api_decide_action(request: Request, action_id: int):
         return await _handle_decide(request, action_id, force_json=True)
+
+    async def _handle_reset_memory(request: Request, force_json: bool):
+        ctype = request.headers.get("content-type", "")
+        token = request.headers.get("x-sentinel-token", "")
+        if "application/json" in ctype:
+            body = await request.json()
+            if isinstance(body, dict):
+                token = str(body.get("token") or token)
+        else:
+            token = str((await request.form()).get("token") or token)
+        expected = os.environ.get("SENTINEL_TOKEN", "")
+        eng = _get_engine()
+        authorised = bool(expected) and bool(token) and hmac.compare_digest(token, expected)
+        result = (
+            await asyncio.to_thread(adaption_client.reset_stack_memory)
+            if authorised
+            else {"ok": False, "error": "invalid token"}
+        )
+        with governance._DB_LOCK:
+            governance._record_audit(
+                eng.conn,
+                actor="operator",
+                action="reset_agentic_memory",
+                target=rca.redact(os.environ.get("ADAPTION_STACK", "stack/sentinel-sre")),
+                reason="live demo reset",
+                outcome="ok" if result.get("ok") else str(result.get("error"))[:80],
+                ts=time.time(),
+            )
+        status = 200 if result.get("ok") else (403 if not authorised else 502)
+        if force_json or "application/json" in request.headers.get("accept", "") or "application/json" in ctype:
+            return JSONResponse(status_code=status, content=result)
+        if not result.get("ok"):
+            return JSONResponse(status_code=status, content=result)
+        return RedirectResponse(url="/?page=analytics", status_code=303)
+
+    @fastapi_app.post("/adaption/reset-memory")
+    async def reset_memory(request: Request):
+        return await _handle_reset_memory(request, force_json=False)
+
+    @fastapi_app.post("/api/adaption/reset-memory")
+    async def api_reset_memory(request: Request):
+        return await _handle_reset_memory(request, force_json=True)
 
     @fastapi_app.get("/incidents/{incident_id}/report")
     def download_report(incident_id: int):

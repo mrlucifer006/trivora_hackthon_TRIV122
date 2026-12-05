@@ -58,6 +58,8 @@ make down      # stops the stack
 
 | Panel | Shows |
 |---|---|
+| Cluster tree (top of Overview) | The Cluster Head card (health badge, **X / Y Pods Working**, active incidents and alerts) with a card for each pod beneath it. A pod with its own fault signal (hot CPU, not ready, restarts) turns amber or crimson, and the edge leading to it pulses. If no single pod is at fault but the whole service is failing, as with a bad deploy, every pod of that service turns amber. Click a pod, or press Enter/Space, to open its **internal AST**: failing functions glow, with the fault type, the value against baseline, the time and an **Evidence** link. Use **Back to Cluster** or the pod tabs to move around. The selected pod and the zoom level survive the 2 s refresh. |
+| AST zoom | In the pod AST view: zoom with the scroll wheel or a trackpad pinch (it keeps the point under the cursor in place), use the **Zoom out / Zoom in / Reset zoom** buttons, or press `+` `-` `0` while the canvas has focus. The range is 40–300 %. |
 | Service health | Status, p95 latency, error rate and CPU for each managed container |
 | Alerts and incidents | Each open incident with its state, severity and MTTR |
 | Agent communication | The Detective ↔ Critic debate: root cause, confidence, cited evidence (E#) and runbook citations (RB-xx) |
@@ -101,6 +103,7 @@ The Adaption evaluation writes `/data/eval_adaption.json`, which feeds the dashb
 | Scope | Only containers labelled `sentinel.managed=true` in Compose project `sentinel` can be acted on |
 | Risk | `restart_container` is low risk and automatic. `rollback_deployment` and any action on postgres need approval. |
 | Attempts | At most 2 actions per incident, then ESCALATED |
+| Reset agent memory | Analytics page → Adaption panel → **Reset agent memory** (enter `SENTINEL_TOKEN`), or `curl -X POST localhost:8080/api/adaption/reset-memory -H 'Content-Type: application/json' -d '{"token":"<SENTINEL_TOKEN>"}'`. Adaption has no API to delete memories, so Sentinel deletes the `sentinel-sre` stack and recreates it with the same name and settings: same `stack/sentinel-sre` ID, empty memory. Every reset is written to the audit log. Use it before a live demo so the debate starts fresh. |
 
 ### 1.8 Troubleshooting
 
@@ -112,6 +115,71 @@ The Adaption evaluation writes `/data/eval_adaption.json`, which feeds the dashb
 | Eval cases report errors with 429 | Increase `--delay`. Retries with backoff are automatic. |
 | No incident is detected | Hard faults (errors ≥ 10 %, CPU ≥ 90 %) are caught at once; subtler latency changes need ~60 s of steady load first (`scripts/load.sh`) |
 | Approval returns 403 | Wrong token, or the approval is older than 5 minutes |
+
+### 1.9 Kubernetes mode (multi-pod)
+
+Sentinel can also watch a Kubernetes namespace instead of the Compose project. Detection, the AI debate, governance and verification are the same code. Only the backend changes (`SENTINEL_BACKEND=k8s`, `sentinel/k8s.py`).
+
+**Cluster layout**
+
+| Item | Value |
+|---|---|
+| Cluster | kind `sentinel`: 1 control-plane + 2 workers |
+| Namespace | `sentinel-demo` |
+| Infrastructure | Postgres (on a PersistentVolumeClaim), Prometheus and Sentinel are pinned to the **control-plane** node, so a worker can fail without taking down the system that watches it |
+| Workloads | `api` Deployment with 3 replicas, spread across both workers (preferred anti-affinity), NodePort **30800** |
+| Sentinel | Runs inside the cluster as a Deployment under ServiceAccount `sentinel`. Dashboard at **http://localhost:30080** |
+| Permissions | A namespaced Role covering pods (get/list/watch/delete), pod logs, events, Deployments (get/list/patch) and ReplicaSets (get/list), plus a read-only ClusterRole `sentinel-node-reader` (nodes get/list). Sentinel cannot change nodes. |
+| Scope | Only Deployments labelled `sentinel.managed=true`. A pod is deleted only after its ownership chain (Deployment → ReplicaSet → Pod) has been checked. |
+
+```bash
+make k8s-up                     # create the cluster, build and load images, create the secret from .env, deploy (about 5 min the first time)
+make k8s-status                 # pods, nodes, restarts
+make k8s-demo F=F1              # run fault F1..F8
+make k8s-demo F=F5 POD=api-...  # target one specific api pod
+make k8s-down                   # delete the cluster
+```
+
+The fault injector page is at **http://localhost:30800/fault**. From that page, a fault lands on whichever api pod the NodePort picks. `k8s-demo.sh` instead sends the fault from inside the chosen pod, so it hits exactly that pod and the token never appears on a command line.
+
+**Demo faults and live results** (kind, 2026-12-05)
+
+| Fault | What it does | What Sentinel does | Live result |
+|---|---|---|---|
+| **F1** CPU burn | Runaway `process_report_batch` on one pod | Deletes the hot pod (auto) | ✅ RESOLVED, MTTR 50.6 / 54.3 / 55.6 s; only the hot pod was replaced |
+| **F2** bad deploy | `kubectl set image api=api:v2` (HTTP 500s) | Rolls back to the previous ReplicaSet revision (**approval**) | ✅ Diagnosed (error spike after `api:v1 → api:v2`) and the rollback was proposed; you approve it on the dashboard |
+| **F3** multi-node | CPU burn + 50 % errors on one pod | Deletes the faulty pod (auto) | ✅ RESOLVED, 54.5 s |
+| **F4** database | Runaway rollup queries pin Postgres CPU | Restarts Postgres (**approval**; the PVC keeps the data) | Not run live yet. The script refuses to run without the PVC. |
+| **F5** crash | Process exits; the container restarts | Replaces the pod that crashed (auto) | ✅ RESOLVED, 86.1 s |
+| **F6** OOM | Memory leak until OOMKilled | Replaces the OOMKilled pod (auto); the diagnosis says "OOM-killed" | ✅ RESOLVED, 56.1 s |
+| **F7** readiness | `/health` returns 503; the pod stays running (liveness is TCP) | Replaces the NotReady pod (auto) | ✅ RESOLVED, 58.3 s |
+| **F8** node down | `docker stop` of the worker node hosting the target pod (always restored on exit) | Deletes all pods on the dead node in one action; they reschedule on the healthy worker (auto). The diagnosis cites **RB-15** | ✅ RESOLVED, 78.7 s; no follow-up incident |
+
+F8 safety rules: the script first rebalances the api pods across both workers. It refuses to stop a node that hosts any infrastructure pod, or one that holds every api replica.
+
+**How each signal maps to Kubernetes**
+
+| Concept | Docker backend | Kubernetes backend |
+|---|---|---|
+| Service | Compose container | Deployment (metrics aggregated across its own pods; CPU = the hottest pod) |
+| Health | Container health check | Ready replicas: all ready → `healthy`, some → `starting`, none → `unhealthy` |
+| Crash / OOM | Docker events | Pod `restartCount` increases: `OOMKilled` → `oom`, any other restart → `die` |
+| Not ready | Health check | A pod not ready for ≥ 15 s that was ready before → `unhealthy` event (fires once per episode) |
+| Node failure | n/a | Node readiness is read every sample. The pod evidence shows `node=<name> (NotReady)` and lists the NotReady nodes |
+| Logs | Container logs | Last lines from every pod, each prefixed with the pod name |
+| Dependencies | Compose labels | `sentinel.depends_on` annotation on the Deployment |
+| `restart_container` | Restart the container | Delete the faulty pod: not ready first, then recently restarted, then highest CPU. If 2 or more pods are not ready (dead node), delete all of them in one action. A ready pod is never deleted on that path. |
+| `rollback_deployment` | Recreate with the previous image | Patch the Deployment back to the previous ReplicaSet revision's images, guarded against concurrent changes |
+| Verification | 30 s readiness + 15 s settle | `SENTINEL_VERIFY_READY_S=90`, `SENTINEL_VERIFY_SETTLE_S=60`, because rescheduled pods need time to become ready and produce metrics |
+
+**Dashboard.** The Overview page opens with the 3D Cluster → Pod → AST tree (see 1.4). Only the pod with its own fault signal turns red, so you can see which replica is broken at a glance.
+
+Notes:
+- The kubernetes Python client is pinned to `33.1.0`. With 36.0.0, in-cluster calls go out as `system:anonymous` and are rejected with 403.
+- Sentinel's SQLite DB lives on an `emptyDir` volume, so incident history resets whenever the Sentinel pod restarts.
+- Host Ollama is not reachable from inside the cluster, so Adaption is the primary provider and the rules engine is the fallback.
+- CPU anomalies need at least 50 % CPU as well as a high z-score. This stops idle noise (for example 2 % → 7.5 %) from restarting healthy pods.
+- Automatic action still needs consensus and valid citations. If the Detective's citations fail validation, the action waits for approval: the gate working as designed.
 
 ---
 
@@ -186,7 +254,7 @@ EOF
 docker run --rm -v "$PWD":/w:ro -w /w -e PYTHONDONTWRITEBYTECODE=1 \
   sentinel-test python -m pytest sentinel/tests -q -p no:cacheprovider
 ```
-135 tests currently pass. All LLM and Docker calls are mocked, so tests never touch the network.
+206 tests currently pass. All LLM and Docker calls are mocked, so tests never touch the network.
 
 ### 3.3 Development loop
 1. Edit the code.
@@ -226,7 +294,7 @@ docker run --rm -v "$PWD":/w:ro -w /w -e PYTHONDONTWRITEBYTECODE=1 \
 | Resource | ID / name | Use |
 |---|---|---|
 | Inference stack | `stack/sentinel-sre` (glm-5.3-flash, agentic memory on) | Detective plus outcome memory |
-| Runbook dataset | `8def8c3c-00af-4226-b157-f6483d70bd04` (14 rows, indexed) | `file_search` grounding |
+| Runbook dataset | `a21e754b-a02a-4285-9f93-39f06da1e41c` (15 rows incl. RB-15 node failure, indexed) | `file_search` grounding |
 | Invent dataset | `9f413652-e1d3-4912-bdbe-6efbca811be5` (300 rows, quality A) | Offline evaluation |
 | Chat model | `deepseek-v4-flash` | Critic |
 
@@ -252,7 +320,7 @@ docker run --rm -v "$PWD":/w:ro -w /w -e PYTHONDONTWRITEBYTECODE=1 \
 | File | Purpose |
 |---|---|
 | `docker-compose.yml` | Stack (project `sentinel`): `postgres`, `api` (labels `sentinel.managed=true`, `sentinel.depends_on=postgres`), `prometheus`, `sentinel` (mounts the repo read-only at `/workspace`, plus the Docker socket and the `sentinel_data` volume) |
-| `Makefile` | `up` (build api:v1/v2 and start), `down`, `demo F=F1\|F2`, `eval`, `test` |
+| `Makefile` | `up` (build api:v1/v2 and start), `down`, `demo F=F1\|F2`, `eval`, `test`, `k8s-up`, `k8s-down`, `k8s-status`, `k8s-demo F=F1…F8 [POD=…]` |
 | `.env.example` | Every configuration variable (§1.2). Copy it to `.env`, which git ignores. |
 | `.gitignore` | Ignores `.env`, caches and local data |
 | `requirements-sentinel.txt` | Sentinel dependencies: FastAPI, uvicorn, Jinja2, httpx, docker, PyYAML, `adaption` SDK, pytest |
@@ -264,7 +332,7 @@ docker run --rm -v "$PWD":/w:ro -w /w -e PYTHONDONTWRITEBYTECODE=1 \
 ### `demo-app/api/`
 | File | Purpose |
 |---|---|
-| `main.py` | FastAPI demo service: `/health`, `/work` (Postgres-backed request), `/metrics` (Prometheus), `/fault` page with token-protected faults: `/fault/cpu` (F1, CPU burn in `process_report_batch`), `/fault/errors` (F2, 50% errors in `run_work_query`), `/fault/multi` (F3, both at once: two red AST nodes, one restart fixes both) and `/fault/db` (F4, runaway rollup queries pin postgres CPU; restarting postgres is high risk, so Sentinel shows Approve/Reject at the top of the dashboard). The `v2` image returns HTTP 500 with a traceback (bad deploy). |
+| `main.py` | FastAPI demo service: `/health`, `/work` (Postgres-backed request), `/metrics` (Prometheus), `/fault` page with token-protected faults: `/fault/cpu` (F1, CPU burn in `process_report_batch`), `/fault/errors` (F2, 50% errors in `run_work_query`), `/fault/multi` (F3, both at once: two red AST nodes, one restart fixes both) `/fault/db` (F4, runaway rollup queries pin postgres CPU; restarting postgres is high risk, so Sentinel shows Approve/Reject at the top of the dashboard), and the cluster faults `/fault/crash` (F5, process exits), `/fault/oom` (F6, memory leak until OOMKilled) and `/fault/unready` (F7, `/health` returns 503 while `/work` keeps serving). The `v2` image returns HTTP 500 with a traceback (bad deploy). |
 | `Dockerfile` | Builds `api:v1` or `api:v2` via the `API_VERSION` build arg |
 | `requirements.txt` | Demo app dependencies |
 | `test_main.py` | Demo app tests |
@@ -281,10 +349,10 @@ docker run --rm -v "$PWD":/w:ro -w /w -e PYTHONDONTWRITEBYTECODE=1 \
 | `verifier.py` | `verify()` over a 30 s health window; `next_action()` and `handle_failure()` pick the next allowlisted action (a rollback only if the incident's evidence shows an image change) or escalate |
 | `astmap.py` | `build()` turns the demo app's source into function nodes using the stdlib `ast` module and docstrings; `locate_fault()` uses traceback frames or `node=` log markers |
 | `db.py` | SQLite schema (incidents, alerts, evidence, diagnosis, debate, actions, verifications, timeline, audit), `connect`, `insert`, `update`, read-only `query`, `transaction` |
-| `adaption_client.py` | Cached (60 s) platform status through the Adaption SDK: stack (looked up by `model_id`), runbook dataset and index, eval dataset and quality. Never raises; errors are sanitized. |
+| `adaption_client.py` | `reset_stack_memory()` (recreates the stack to clear its memory) and cached (60 s) platform status through the Adaption SDK: stack (looked up by `model_id`), runbook dataset and index, eval dataset and quality. Never raises; errors are sanitized. |
 | `policy.yaml` | Autonomy flag, managed label and targets, max attempts, `min_confidence`, approval timeout, the action allowlist with risk levels, high-risk targets |
 | `Dockerfile` | Sentinel image |
-| `knowledge/runbooks.jsonl` | 14 SRE runbooks (RB-01…RB-14): symptoms, diagnosis steps, root cause, action, risk, verification |
+| `knowledge/runbooks.jsonl` | 15 SRE runbooks (RB-01…RB-15, RB-15 = worker node failure): symptoms, diagnosis steps, root cause, action, risk, verification |
 | `templates/index.html` | Page shell; HTMX polls `/partials/dashboard` every 2 s |
 | `templates/partials/dashboard.html` | Health, alerts, incidents, agent chat, actions, timeline |
 | `templates/partials/astmap.html` | Green/red AST node map |
@@ -300,6 +368,9 @@ docker run --rm -v "$PWD":/w:ro -w /w -e PYTHONDONTWRITEBYTECODE=1 \
 | `GET /api/incidents`, `GET /api/incidents/{id}` | Incident list and detail as JSON (diagnosis, debate, actions, timeline) |
 | `POST /api/actions/{id}/decide` (alias `/actions/{id}/decide`) | Approve or reject with `{approve, token}` |
 | `GET /incidents/{id}/report` | Markdown incident report |
+| `POST /api/adaption/reset-memory` (form version: `/adaption/reset-memory`) | Token-protected reset of the Detective stack's agentic memory |
+
+`k8s.py`: Kubernetes backend (`Cluster.sample/logs/events/dependencies/image_tags/execute`), selected with `SENTINEL_BACKEND=k8s`. It reads pods, node readiness and Prometheus per-pod metrics, and deletes pods or patches Deployments only after ownership checks.
 
 ### `sentinel/tests/`
 | File | Covers |
@@ -312,6 +383,8 @@ docker run --rm -v "$PWD":/w:ro -w /w -e PYTHONDONTWRITEBYTECODE=1 \
 | `test_security.py` | Prompt-injection containment, redaction, key never logged, disallowed actions rejected |
 | `test_governance.py` | Allowlist, risk, confidence gate, token approval and expiry, kill switch, audit |
 | `test_app.py` | Full engine loop (F1/F2), routes, dashboard rendering, memory worker, shutdown ordering |
+| `test_k8s.py` | Kubernetes backend with fake API clients: sampling and pod aggregation, node readiness, restart/OOM/NotReady events, victim choice, ownership checks, rollback guards |
+| `test_k8s_scripts.py` | `k8s-up.sh` / `k8s-demo.sh` with stubbed `kubectl`/`docker`: context pinning, secrets never in argv, F1–F8 validation, F4 PVC check, F8 node safety, rebalance and restore |
 | `test_adaption_client.py` | Platform status caching and errors; eval parsing, stratified sampling, 429 retry, safety metrics |
 | `test_adaption_stack.py` | Stack lookup by `model_id` or UUID, error sanitizing |
 | `test_eval.py` | `scripts/eval.py` helpers |
@@ -323,6 +396,17 @@ docker run --rm -v "$PWD":/w:ro -w /w -e PYTHONDONTWRITEBYTECODE=1 \
 | `load.sh` | Steady traffic loop against `/work` |
 | `eval.py` | Live evaluation: repeated F1 and F2 runs, MTTR and outcome table |
 | `eval_adaption.py` | Offline Detective evaluation on the Adaption Invent dataset: stratified sample, 4 s pacing and 429 backoff, accuracy and safety metrics, JSON and Markdown output |
+
+| `k8s-up.sh` / `k8s-down.sh` | Create or delete the kind cluster and deploy the stack |
+| `k8s-demo.sh` | `k8s-demo.sh F1`…`F8` on the cluster, with optional `POD=<name>`. Faults are sent from inside the target pod; F8 stops and always restores a worker node |
+
+### `k8s/`
+| File | Purpose |
+|---|---|
+| `kind-config.yaml` | 3-node cluster with port mappings for 30080 and 30800 |
+| `namespace.yaml`, `postgres.yaml`, `api.yaml` | Demo workloads (`api` has 3 replicas, probes and Prometheus annotations) |
+| `prometheus.yaml` | Prometheus with pod discovery via a namespace-scoped Role |
+| `sentinel.yaml` | Sentinel Deployment, ServiceAccount, least-privilege Role and RoleBinding, NodePort 30080 |
 
 ### `prometheus/`
 | File | Purpose |

@@ -1,178 +1,531 @@
+{% from "partials/page.html" import page, pages with context %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Project Sentinel</title>
-  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  <title>{{ pages[page] }} · Project Sentinel</title>
+  <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
   <style>
-    :root {
-      --bg: #0f172a;
-      --panel: #1e293b;
-      --border: #334155;
-      --text: #e2e8f0;
-      --muted: #94a3b8;
-      --green: #16a34a;
-      --green-bg: #052e16;
-      --red: #dc2626;
-      --red-bg: #450a0a;
-      --amber: #d97706;
-      --amber-bg: #451a03;
-      --blue: #2563eb;
-      --blue-bg: #172554;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.45;
-      font-size: 14px;
-    }
-    header {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 12px 20px;
-      background: #020617;
-      border-bottom: 1px solid var(--border);
-    }
-    header h1 { margin: 0; font-size: 18px; }
-    .provider-panel {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-      padding: 5px 10px;
-      border-radius: 6px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      font-size: 12px;
-    }
-    .provider-title {
-      color: var(--muted);
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      font-size: 11px;
-    }
-    .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    main { padding: 16px 20px; max-width: 1440px; margin: 0 auto; }
-    section {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 14px 16px;
-      margin-bottom: 16px;
-    }
-    h2 { margin: 0 0 10px 0; font-size: 15px; color: #f8fafc; }
-    h3 { margin: 12px 0 6px 0; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    th { color: var(--muted); font-weight: 600; }
-    a { color: #60a5fa; text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    .badge {
-      display: inline-block;
-      padding: 2px 7px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.03em;
-      border: 1px solid transparent;
-      white-space: nowrap;
-    }
-    .badge-ok { background: var(--green-bg); color: #86efac; border-color: var(--green); }
-    .badge-bad { background: var(--red-bg); color: #fca5a5; border-color: var(--red); }
-    .badge-warn { background: var(--amber-bg); color: #fcd34d; border-color: var(--amber); }
-    .badge-info { background: var(--blue-bg); color: #93c5fd; border-color: var(--blue); }
-    .badge-muted { background: #0f172a; color: var(--muted); border-color: var(--border); }
-    input[type="password"], input[type="text"] {
-      background: #0f172a;
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 5px;
-      padding: 5px 8px;
-      font-size: 13px;
-    }
-    button, .btn {
-      display: inline-block;
-      padding: 5px 11px;
-      border-radius: 5px;
-      border: 1px solid var(--border);
-      background: #334155;
-      color: #f8fafc;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .btn-approve { background: var(--green); border-color: #15803d; }
-    .btn-reject { background: var(--red); border-color: #b91c1c; }
-    .chat-list { display: flex; flex-direction: column; gap: 10px; }
-    .chat-turn {
-      background: #0f172a;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 10px 12px;
-    }
-    .chat-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-    .thinking {
-      padding: 8px 12px;
-      border-radius: 6px;
-      background: var(--blue-bg);
-      border: 1px dashed var(--blue);
-      color: #bfdbfe;
-      font-style: italic;
-    }
-    .svg-wrap { overflow-x: auto; background: #0f172a; border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-    .ev-item { padding: 4px 6px; border-radius: 4px; margin-bottom: 4px; background: #0f172a; border: 1px solid var(--border); }
-    .ev-item:target { border-color: #60a5fa; background: #172554; }
-    ul { margin: 4px 0; padding-left: 18px; }
+    {% include "dashboard.css" %}
   </style>
 </head>
 <body>
-  <header>
-    <div>
-      <h1>Project Sentinel</h1>
-    </div>
-    {% include "partials/ai_provider.html" %}
-    <div class="toolbar">
-      <span class="badge {{ 'badge-ok' if autonomy_on else 'badge-warn' }}">
-        AUTONOMY: {{ 'ON' if autonomy_on else 'OFF' }}
-      </span>
-      <label for="sentinel-token" style="color: var(--muted); font-size: 12px;">Operator Token:</label>
-      <input id="sentinel-token" type="password" placeholder="SENTINEL_TOKEN" autocomplete="off" />
-    </div>
-  </header>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <div class="layout">
+    <aside class="sidebar">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">S</span>Project Sentinel</a>
+      <nav class="page-nav" aria-label="Dashboard">
+        {% for key, label in pages.items() %}
+        <a href="{{ '/' if key == 'overview' else '/?page=' ~ key }}"{% if key == page %} aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+      </nav>
+    </aside>
 
-  <main>
-    <div id="live-dashboard"
-         hx-get="/partials/dashboard{{ '?incident_id=' ~ pinned_incident_id if pinned_incident_id else '' }}"
-         hx-trigger="every 2s"
-         hx-swap="innerHTML">
-      {% include "partials/dashboard.html" %}
+    <div class="workspace">
+      <header class="toolbar split">
+        <span class="badge {{ 'badge-ok' if autonomy_on else 'badge-warn' }}">
+          Autonomy {{ 'on' if autonomy_on else 'off' }}
+        </span>
+        <div class="cluster">
+          <label for="sentinel-token">Operator token</label>
+          <input id="sentinel-token" type="password" placeholder="SENTINEL_TOKEN" autocomplete="off" />
+        </div>
+      </header>
+
+      <main id="main-content" tabindex="-1">
+        <h1>{{ pages[page] }}</h1>
+
+        {% set poll_url = '/partials/dashboard' %}
+        {% if page == 'incidents' and pinned_incident_id is not none %}
+          {% set poll_url = poll_url ~ '?incident_id=' ~ pinned_incident_id %}
+        {% elif page != 'overview' %}
+          {% set poll_url = poll_url ~ '?page=' ~ page %}
+          {% if page == 'logs' and pinned_incident_id is not none %}
+            {% set poll_url = poll_url ~ '&incident_id=' ~ pinned_incident_id %}
+          {% endif %}
+        {% endif %}
+        <div id="live-dashboard"
+             hx-get="{{ poll_url }}"
+             hx-trigger="every 2s"
+             hx-swap="innerHTML">
+          {% include "partials/dashboard.html" %}
+        </div>
+      </main>
     </div>
-  </main>
+  </div>
 
   <script>
+    const liveDashboard = document.getElementById("live-dashboard");
+    const operatorToken = document.getElementById("sentinel-token");
+    let lastDashboardResponse;
+    let chatScroll = 0;
+    let chatFocused = false;
+    let pendingLogIncident;
+    let pendingTreeFocus = null;
+    let pendingAstZoomFocus = null;
+
     function syncTokens() {
-      var top = document.getElementById("sentinel-token");
-      if (!top) return;
       document.querySelectorAll(".token-sync").forEach(function (el) {
-        if (!el.matches(":focus") && top.value) {
-          el.value = top.value;
+        if (!el.matches(":focus") && operatorToken.value) {
+          el.value = operatorToken.value;
         }
       });
     }
-    document.addEventListener("input", function (ev) {
-      if (ev.target && ev.target.id === "sentinel-token") syncTokens();
+
+    operatorToken.addEventListener("input", syncTokens);
+    window.addEventListener("pageshow", syncTokens);
+
+    liveDashboard.addEventListener("htmx:beforeSwap", function (event) {
+      const response = event.detail.serverResponse;
+      const active = document.activeElement;
+      const isTreeNav = Boolean(
+        active &&
+        liveDashboard.contains(active) &&
+        active.matches("[data-pod-back], [data-pod-select]")
+      );
+      const isAstZoom = Boolean(
+        active &&
+        liveDashboard.contains(active) &&
+        active.matches("[data-ast-zoom]")
+      );
+      // Give an operator time to finish using a control before replacing it.
+      if (response === lastDashboardResponse ||
+          (!isTreeNav && !isAstZoom && liveDashboard.contains(active) && active.matches("input, select, button, a:focus-visible"))) {
+        event.detail.shouldSwap = false;
+        return;
+      }
+      if (event.detail.shouldSwap) {
+        lastDashboardResponse = response;
+        const chat = liveDashboard.querySelector(".chat-viewport");
+        const picker = liveDashboard.querySelector("#log-incident");
+        chatScroll = chat?.scrollTop ?? 0;
+        chatFocused = chat === active;
+        pendingLogIncident = picker?.selectedOptions[0]?.defaultSelected === false ? picker.value : null;
+        pendingTreeFocus = isTreeNav
+          ? (active.hasAttribute("data-pod-back")
+              ? { kind: "back" }
+              : { kind: active.classList.contains("pod-tab") ? "tab" : "card", pod: active.getAttribute("data-pod-select") })
+          : null;
+        const zoomCanvas = isAstZoom ? findCanvasForControl(active) : null;
+        pendingAstZoomFocus = isAstZoom && zoomCanvas
+          ? { key: getAstCanvasKey(zoomCanvas), action: active.getAttribute("data-ast-zoom") }
+          : null;
+        captureAstScrollOffsets();
+      }
     });
-    document.body.addEventListener("htmx:afterSwap", syncTokens);
+
+    const POD_STORAGE_KEY = "sentinel.selectedPod";
+    let selectedPod = null;
+    let lastAnimatedView = null;
+    const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+    function readInitialPod() {
+      const params = new URLSearchParams(window.location.search);
+      const fromUrl = params.get("pod");
+      if (fromUrl) return fromUrl;
+      try {
+        return sessionStorage.getItem(POD_STORAGE_KEY);
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function persistPod(podName) {
+      selectedPod = podName || null;
+      try {
+        if (selectedPod) {
+          sessionStorage.setItem(POD_STORAGE_KEY, selectedPod);
+        } else {
+          sessionStorage.removeItem(POD_STORAGE_KEY);
+        }
+      } catch (_) {}
+      const url = new URL(window.location.href);
+      if (selectedPod) {
+        url.searchParams.set("pod", selectedPod);
+      } else {
+        url.searchParams.delete("pod");
+      }
+      window.history.replaceState(null, "", url.toString());
+    }
+
+    function applyPodView(animate) {
+      const clusterView = liveDashboard.querySelector("#cluster-view");
+      const astView = liveDashboard.querySelector("#pod-ast-view");
+      if (!clusterView || !astView) return;
+
+      const cards = [...liveDashboard.querySelectorAll(".pod-card[data-pod-select]")];
+      const tabs = [...liveDashboard.querySelectorAll(".pod-tab[data-pod-select]")];
+      const activeCard = selectedPod
+        ? cards.find(el => el.getAttribute("data-pod-select") === selectedPod)
+        : null;
+
+      if (!activeCard) {
+        if (selectedPod) persistPod(null);
+        clusterView.hidden = false;
+        astView.hidden = true;
+        astView.classList.remove("view-transition-in", "ast-stagger");
+        cards.forEach(el => el.setAttribute("aria-expanded", "false"));
+        tabs.forEach(el => el.setAttribute("aria-selected", "false"));
+        if (animate && lastAnimatedView !== "cluster" && !reducedMotionQuery.matches) {
+          clusterView.classList.remove("view-transition-in");
+          void clusterView.offsetWidth;
+          clusterView.classList.add("view-transition-in");
+        } else {
+          clusterView.classList.remove("view-transition-in");
+        }
+        lastAnimatedView = "cluster";
+        updateTreeConnectors();
+        return;
+      }
+
+      const podName = activeCard.getAttribute("data-pod-select");
+      const svcName = activeCard.getAttribute("data-pod-service") || "";
+      const isFaulty = activeCard.getAttribute("data-pod-faulty") === "true";
+
+      clusterView.hidden = true;
+      clusterView.classList.remove("view-transition-in");
+      astView.hidden = false;
+
+      const nameEl = astView.querySelector("[data-selected-pod-name]");
+      const svcEl = astView.querySelector("[data-selected-pod-service]");
+      if (nameEl) nameEl.textContent = podName;
+      if (svcEl) svcEl.textContent = svcName;
+
+      const faultyPanel = astView.querySelector("#ast-panel-faulty");
+      const cleanPanel = astView.querySelector("#ast-panel-clean");
+      if (faultyPanel) faultyPanel.hidden = !isFaulty;
+      if (cleanPanel) cleanPanel.hidden = isFaulty;
+
+      cards.forEach(el => {
+        el.setAttribute("aria-expanded", el === activeCard ? "true" : "false");
+      });
+      tabs.forEach(el => {
+        el.setAttribute(
+          "aria-selected",
+          el.getAttribute("data-pod-select") === podName ? "true" : "false"
+        );
+      });
+
+      const viewKey = "pod:" + podName;
+      if (animate && lastAnimatedView !== viewKey && !reducedMotionQuery.matches) {
+        astView.classList.remove("view-transition-in", "ast-stagger");
+        void astView.offsetWidth;
+        astView.classList.add("view-transition-in", "ast-stagger");
+      } else {
+        astView.classList.remove("view-transition-in", "ast-stagger");
+      }
+      lastAnimatedView = viewKey;
+      restoreAllAstZooms();
+    }
+
+    const AST_ZOOM_STORAGE_KEY = "sentinel.astZoomState";
+    const AST_BASE_WIDTH = 1700;
+    const AST_MIN_ZOOM = 0.4;
+    const AST_MAX_ZOOM = 3;
+    const astZoomState = loadAstZoomState();
+
+    function loadAstZoomState() {
+      try {
+        const raw = sessionStorage.getItem(AST_ZOOM_STORAGE_KEY);
+        return raw ? JSON.parse(raw) : {};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    function saveAstZoomState() {
+      try {
+        sessionStorage.setItem(AST_ZOOM_STORAGE_KEY, JSON.stringify(astZoomState));
+      } catch (_) {}
+    }
+
+    function clampAstZoom(zoom) {
+      return Math.min(AST_MAX_ZOOM, Math.max(AST_MIN_ZOOM, zoom));
+    }
+
+    function getAstCanvasKey(canvas) {
+      const host = canvas.closest("[id]");
+      return (host && host.id) ? host.id : "default";
+    }
+
+    function findCanvasForControl(el) {
+      const bar = el.closest(".ast-zoom-bar");
+      if (bar && bar.nextElementSibling && bar.nextElementSibling.classList.contains("ast-canvas-wrap")) {
+        return bar.nextElementSibling;
+      }
+      const parent = bar ? bar.parentElement : el.parentElement;
+      return parent ? parent.querySelector(".ast-canvas-wrap") : null;
+    }
+
+    function findZoomBarForCanvas(canvas) {
+      const prev = canvas.previousElementSibling;
+      if (prev && prev.classList.contains("ast-zoom-bar")) return prev;
+      return canvas.parentElement ? canvas.parentElement.querySelector(".ast-zoom-bar") : null;
+    }
+
+    function getAstZoom(canvas) {
+      const key = getAstCanvasKey(canvas);
+      const entry = astZoomState[key];
+      return entry && typeof entry.zoom === "number" ? clampAstZoom(entry.zoom) : 1;
+    }
+
+    function applyAstZoom(canvas, zoom) {
+      const svg = canvas.querySelector("svg");
+      if (!svg) return 1;
+      const z = clampAstZoom(zoom);
+      svg.style.width = (AST_BASE_WIDTH * z).toFixed(2) + "px";
+      svg.style.height = "auto";
+      svg.style.minWidth = "0";
+      const bar = findZoomBarForCanvas(canvas);
+      const readout = bar ? bar.querySelector("[data-ast-zoom-readout]") : null;
+      if (readout) readout.textContent = Math.round(z * 100) + "%";
+      return z;
+    }
+
+    function setAstZoomAnchored(canvas, nextZoom, clientX, clientY) {
+      const svg = canvas.querySelector("svg");
+      if (!svg) return;
+      const clamped = clampAstZoom(nextZoom);
+      const prevRect = svg.getBoundingClientRect();
+      const fx = prevRect.width ? (clientX - prevRect.left) / prevRect.width : 0.5;
+      const fy = prevRect.height ? (clientY - prevRect.top) / prevRect.height : 0.5;
+
+      const applied = applyAstZoom(canvas, clamped);
+      const newRect = svg.getBoundingClientRect();
+      if (prevRect.width && newRect.width) {
+        const newPointX = newRect.left + fx * newRect.width;
+        const newPointY = newRect.top + fy * newRect.height;
+        canvas.scrollLeft += newPointX - clientX;
+        canvas.scrollTop += newPointY - clientY;
+      }
+
+      const key = getAstCanvasKey(canvas);
+      astZoomState[key] = {
+        zoom: applied,
+        scrollLeft: canvas.scrollLeft,
+        scrollTop: canvas.scrollTop
+      };
+      saveAstZoomState();
+    }
+
+    function zoomAstCanvasByFactor(canvas, factor, clientX, clientY) {
+      setAstZoomAnchored(canvas, getAstZoom(canvas) * factor, clientX, clientY);
+    }
+
+    function captureAstScrollOffsets() {
+      liveDashboard.querySelectorAll(".ast-canvas-wrap").forEach(function (canvas) {
+        const key = getAstCanvasKey(canvas);
+        const cur = astZoomState[key];
+        astZoomState[key] = {
+          zoom: cur && typeof cur.zoom === "number" ? clampAstZoom(cur.zoom) : 1,
+          scrollLeft: canvas.scrollLeft,
+          scrollTop: canvas.scrollTop
+        };
+      });
+      saveAstZoomState();
+    }
+
+    function restoreAllAstZooms() {
+      liveDashboard.querySelectorAll(".ast-canvas-wrap").forEach(function (canvas) {
+        const key = getAstCanvasKey(canvas);
+        const entry = astZoomState[key];
+        if (!entry) {
+          applyAstZoom(canvas, 1);
+          return;
+        }
+        applyAstZoom(canvas, typeof entry.zoom === "number" ? entry.zoom : 1);
+        if (typeof entry.scrollLeft === "number") canvas.scrollLeft = entry.scrollLeft;
+        if (typeof entry.scrollTop === "number") canvas.scrollTop = entry.scrollTop;
+      });
+    }
+
+    document.addEventListener("wheel", function (event) {
+      const canvas = event.target.closest(".ast-canvas-wrap");
+      if (!canvas || !liveDashboard.contains(canvas)) return;
+      event.preventDefault();
+      const factor = Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0015));
+      zoomAstCanvasByFactor(canvas, factor, event.clientX, event.clientY);
+    }, { passive: false });
+
+    let activeAstGesture = null;
+    document.addEventListener("gesturestart", function (event) {
+      const canvas = event.target.closest(".ast-canvas-wrap");
+      if (!canvas || !liveDashboard.contains(canvas)) return;
+      event.preventDefault();
+      activeAstGesture = { canvas, baseZoom: getAstZoom(canvas) };
+    }, { passive: false });
+
+    document.addEventListener("gesturechange", function (event) {
+      if (!activeAstGesture || !liveDashboard.contains(activeAstGesture.canvas)) return;
+      event.preventDefault();
+      const rect = activeAstGesture.canvas.getBoundingClientRect();
+      const cx = event.clientX || (rect.left + rect.width / 2);
+      const cy = event.clientY || (rect.top + rect.height / 2);
+      setAstZoomAnchored(activeAstGesture.canvas, activeAstGesture.baseZoom * event.scale, cx, cy);
+    }, { passive: false });
+
+    document.addEventListener("gestureend", function (event) {
+      if (!activeAstGesture) return;
+      event.preventDefault();
+      activeAstGesture = null;
+    }, { passive: false });
+
+    document.addEventListener("keydown", function (event) {
+      const active = document.activeElement;
+      if (!active || !liveDashboard.contains(active)) return;
+      const canvas = active.matches(".ast-canvas-wrap") ? active : active.closest(".ast-canvas-wrap");
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      if (event.key === "+" || event.key === "=") {
+        event.preventDefault();
+        zoomAstCanvasByFactor(canvas, 1.2, cx, cy);
+      } else if (event.key === "-") {
+        event.preventDefault();
+        zoomAstCanvasByFactor(canvas, 1 / 1.2, cx, cy);
+      } else if (event.key === "0") {
+        event.preventDefault();
+        setAstZoomAnchored(canvas, 1, cx, cy);
+      }
+    });
+
+    document.addEventListener("click", function (event) {
+      const zoomBtn = event.target.closest("[data-ast-zoom]");
+      if (zoomBtn && liveDashboard.contains(zoomBtn)) {
+        const canvas = findCanvasForControl(zoomBtn);
+        if (!canvas) return;
+        const action = zoomBtn.getAttribute("data-ast-zoom");
+        const rect = canvas.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        if (action === "in") {
+          zoomAstCanvasByFactor(canvas, 1.2, cx, cy);
+        } else if (action === "out") {
+          zoomAstCanvasByFactor(canvas, 1 / 1.2, cx, cy);
+        } else if (action === "reset") {
+          setAstZoomAnchored(canvas, 1, cx, cy);
+        }
+        return;
+      }
+      const selectBtn = event.target.closest("[data-pod-select]");
+      if (selectBtn && liveDashboard.contains(selectBtn)) {
+        const podName = selectBtn.getAttribute("data-pod-select");
+        persistPod(podName);
+        applyPodView(true);
+        const backBtn = liveDashboard.querySelector("[data-pod-back]");
+        if (backBtn) backBtn.focus({ preventScroll: true });
+        return;
+      }
+      const backBtn = event.target.closest("[data-pod-back]");
+      if (backBtn && liveDashboard.contains(backBtn)) {
+        const prevPod = selectedPod;
+        persistPod(null);
+        applyPodView(true);
+        if (prevPod) {
+          const prevCard = [...liveDashboard.querySelectorAll(".pod-card[data-pod-select]")]
+            .find(el => el.getAttribute("data-pod-select") === prevPod);
+          if (prevCard) prevCard.focus({ preventScroll: true });
+        }
+      }
+    });
+
+    document.addEventListener("pointermove", function (event) {
+      if (reducedMotionQuery.matches) return;
+      const card = event.target.closest("[data-tilt]");
+      if (!card || !liveDashboard.contains(card)) return;
+      const rect = card.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = (event.clientX - rect.left) / rect.width - 0.5;
+      const ny = (event.clientY - rect.top) / rect.height - 0.5;
+      card.style.setProperty("--ry", (nx * 6).toFixed(2) + "deg");
+      card.style.setProperty("--rx", (-ny * 6).toFixed(2) + "deg");
+    });
+
+    document.addEventListener("pointerout", function (event) {
+      const card = event.target.closest("[data-tilt]");
+      if (!card) return;
+      if (event.relatedTarget && card.contains(event.relatedTarget)) return;
+      card.style.removeProperty("--rx");
+      card.style.removeProperty("--ry");
+    });
+
+    function updateTreeConnectors() {
+      const connectors = liveDashboard.querySelector(".tree-connectors");
+      const grid = liveDashboard.querySelector(".pod-grid");
+      if (!connectors || !grid) return;
+      const cards = [...grid.querySelectorAll(".pod-card")];
+      if (!cards.length) {
+        connectors.hidden = true;
+        return;
+      }
+      const firstTop = cards[0].getBoundingClientRect().top;
+      const wrapped = cards.some(card => Math.abs(card.getBoundingClientRect().top - firstTop) > 4);
+      connectors.hidden = wrapped;
+      if (wrapped) return;
+
+      const svg = connectors.querySelector("svg");
+      const rect = connectors.getBoundingClientRect();
+      if (!svg || !rect.width) return;
+      cards.forEach(card => {
+        const podName = card.getAttribute("data-pod-select");
+        if (!podName) return;
+        const edge = svg.querySelector(`[data-pod-edge="${CSS.escape(podName)}"]`);
+        if (!edge) return;
+        const cardRect = card.getBoundingClientRect();
+        const px = (((cardRect.left + cardRect.width / 2) - rect.left) / rect.width) * 1000;
+        const x = Math.max(0, Math.min(1000, px)).toFixed(1);
+        edge.setAttribute("d", `M 500 0 C 500 38, ${x} 34, ${x} 72`);
+      });
+    }
+
+    window.addEventListener("resize", updateTreeConnectors);
+
+    selectedPod = readInitialPod();
+    applyPodView(false);
+    restoreAllAstZooms();
+
+    liveDashboard.addEventListener("htmx:afterSwap", function () {
+      const chat = liveDashboard.querySelector(".chat-viewport");
+      if (chat) {
+        chat.scrollTop = chatScroll;
+        if (chatFocused) chat.focus({ preventScroll: true });
+      }
+      const picker = liveDashboard.querySelector("#log-incident");
+      if (picker && [...picker.options].some(option => option.value === pendingLogIncident)) {
+        picker.value = pendingLogIncident;
+      }
+      syncTokens();
+      applyPodView(false);
+      restoreAllAstZooms();
+      if (pendingTreeFocus) {
+        let target = null;
+        if (pendingTreeFocus.kind === "back") {
+          target = liveDashboard.querySelector("[data-pod-back]");
+        } else if (pendingTreeFocus.pod) {
+          const sel = pendingTreeFocus.kind === "tab" ? ".pod-tab" : ".pod-card";
+          const val = CSS.escape(pendingTreeFocus.pod);
+          target = liveDashboard.querySelector(`${sel}[data-pod-select="${val}"]`)
+            || liveDashboard.querySelector(`[data-pod-select="${val}"]`);
+        }
+        if (target && !target.closest("[hidden]")) {
+          target.focus({ preventScroll: true });
+        }
+        pendingTreeFocus = null;
+      }
+      if (pendingAstZoomFocus) {
+        const target = [...liveDashboard.querySelectorAll(`[data-ast-zoom="${CSS.escape(pendingAstZoomFocus.action)}"]`)]
+          .find(function (btn) {
+            const c = findCanvasForControl(btn);
+            return c && getAstCanvasKey(c) === pendingAstZoomFocus.key && !btn.closest("[hidden]");
+          });
+        if (target) {
+          target.focus({ preventScroll: true });
+        }
+        pendingAstZoomFocus = null;
+      }
+    });
   </script>
 </body>
 </html>

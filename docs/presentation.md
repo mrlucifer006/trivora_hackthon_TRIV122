@@ -1,4 +1,4 @@
-# Project Sentinel: Slide Content (10 slides)
+# Project Sentinel: Slide Content (11 slides)
 
 TRIVORA 2026, Project Sentinel. Each slide has its on-screen text, a suggested visual, and speaker notes.
 
@@ -6,14 +6,14 @@ TRIVORA 2026, Project Sentinel. Each slide has its on-screen text, a suggested v
 
 ## Slide 1: Project Sentinel
 
-**Autonomous incident response that detects, diagnoses, fixes and verifies, with a human in the loop for risky actions**
+**Autonomous incident response that detects, diagnoses, fixes and verifies, from a single container to a multi-pod Kubernetes cluster, with a human in the loop for risky actions**
 
 - Team: _<team name / members>_
 - TRIVORA 2026 · Project Sentinel track
 
-**Visual:** logo or title over a dimmed dashboard screenshot.
+**Visual:** title over a dimmed screenshot of the 3D Cluster → Pod → AST tree with one crimson pod.
 
-**Speaker notes:** Sentinel watches a live service, notices when it degrades, works out why using two AI agents that debate the evidence, applies a safe fix, and then checks that the fix actually worked.
+**Speaker notes:** Sentinel watches live services, notices when one degrades, works out why using two AI agents that debate the evidence, applies a safe fix, and checks that the fix actually worked. It runs on Docker Compose and on Kubernetes with the same brain.
 
 ---
 
@@ -21,10 +21,11 @@ TRIVORA 2026, Project Sentinel. Each slide has its on-screen text, a suggested v
 
 - Production incidents are found late and diagnosed by hand from scattered logs, metrics and events.
 - Mean time to recovery is dominated by **investigation**, not by the fix itself.
-- Unchecked automation is dangerous: a wrong restart or rollback can make an outage worse.
+- In a cluster, finding **which** of many replicas is broken, and whether the cause is the pod, the code or the node, makes this worse.
+- Unchecked automation is dangerous: a wrong restart or rollback can turn a degraded service into an outage.
 - **The challenge:** detect, explain and recover automatically, safely and with evidence.
 
-**Visual:** timeline from "Incident starts" through "Detected", "Root cause found" and "Fixed", with the investigation gap highlighted.
+**Visual:** timeline from "Incident starts" through "Detected", "Root cause found" and "Fixed", with the investigation gap highlighted. Three pod icons, one red.
 
 **Speaker notes:** The problem statement asks for monitoring, anomaly detection, root-cause analysis, controlled remediation and verification. The §4.1 scenario is a service slowed down by excessive resource use.
 
@@ -36,100 +37,136 @@ TRIVORA 2026, Project Sentinel. Each slide has its on-screen text, a suggested v
 
 | Stage | What Sentinel does |
 |---|---|
-| Monitor | Prometheus metrics, Docker stats, logs and events, every 5 s |
-| Detect | Statistical Z-score baseline with a 3-of-4 breach rule; crash or OOM events are critical immediately |
-| Diagnose | Detective and Critic AI agents debate an evidence pack with cited claims |
+| Monitor | Prometheus metrics per pod, plus container, pod and node state, logs and events, every 5 s |
+| Detect | Z-score baseline with a 3-of-4 breach rule and absolute floors; crash, OOM and NotReady are critical immediately |
+| Diagnose | Detective and Critic AI agents debate an evidence pack, with every claim cited |
 | Govern | Allowlisted actions only; risky actions need token approval |
-| Act | Restart a container (automatic) or roll back a deployment (approved) |
-| Verify | 30 s health window; on failure, try the next action or escalate |
-| Learn | Each outcome is written to the AI stack's memory |
+| Act | Replace the faulty pod or container (automatic) or roll back a deployment (approved) |
+| Verify | Health window on fresh metrics; on failure, try the next action or escalate |
+| Learn | Each outcome is written to the AI stack's agentic memory |
 
-**Visual:** a circular loop diagram with 7 nodes.
+**Visual:** circular loop diagram with 7 nodes.
 
-**Speaker notes:** This is based on our ARD research paper (four planes: Observability, Conference, Execution, Governance), cut down to what the problem statement actually requires.
+**Speaker notes:** This is based on our ARD research paper (Observability, Conference, Execution and Governance planes), cut down to what the problem statement requires. The loop is backend-agnostic: only the monitor and executor know about Docker or Kubernetes.
 
 ---
 
-## Slide 4: Architecture
+## Slide 4: Architecture: one brain, two backends
 
-- **Docker Compose stack:** demo `api` (FastAPI) + Postgres + Prometheus + Sentinel (FastAPI, SQLite audit store).
+| | Docker Compose | Kubernetes (kind, 3 nodes) |
+|---|---|---|
+| Workload | `api` container + Postgres | `api` Deployment, **3 pods over 2 workers** + Postgres on a PVC |
+| Sentinel runs | Next to the stack (Docker socket) | **Inside the cluster**: least-privilege Role, plus read-only node access |
+| Placement | n/a | Infrastructure (Postgres, Prometheus, Sentinel) on the control-plane; workers carry only `api` |
+| Fix actions | Restart container / recreate with the old image | Delete the faulty pod / roll back to the previous ReplicaSet |
+
 - **AI layer on the Adaption platform:**
-  - Detective: inference stack `stack/sentinel-sre` (glm-5.3-flash) with **agentic memory** and **file_search** over 14 indexed SRE runbooks
+  - Detective: stack `stack/sentinel-sre` (glm-5.3-flash), with **agentic memory** and **file_search** over **15 indexed SRE runbooks** (RB-15 = worker node failure)
   - Critic: **deepseek-v4-flash**, a different model, so its second opinion is more independent
-  - Fallback chain: Adaption chat → local Ollama (qwen3.5:4b) → rule table, so the loop never stops
-- **Dashboard:** FastAPI + Jinja2 + HTMX (live 2 s refresh).
+  - Fallback chain: Adaption chat → local Ollama → rule table, so the loop never stops
+- **Dashboard:** FastAPI + Jinja2 + HTMX, refreshing live every 2 s.
 
-**Visual:** architecture diagram. Monitored services on the left, the Sentinel core in the middle (detector, RCA debate, governance, executor, verifier), Adaption cloud on the right (stack, runbook index, eval dataset).
+**Visual:** architecture diagram. Monitored services on the left (Compose box and a 3-node cluster box), the Sentinel core in the middle (detector, RCA debate, governance, executor, verifier), Adaption cloud on the right (stack, runbook index, eval dataset).
 
-**Speaker notes:** Only redacted evidence ever leaves the machine. The demo runs locally today, and the cloud target is an Azure D4ads_v7 VM running the same compose file.
+**Speaker notes:** Only redacted evidence ever leaves the machine. In-cluster, Sentinel can delete pods and patch Deployments only in its own namespace, only for workloads labelled `sentinel.managed=true`, and only after checking the Deployment → ReplicaSet → Pod ownership chain. It can read nodes but never change them.
 
 ---
 
 ## Slide 5: AI root cause with a two-agent debate
 
-1. **Evidence pack:** up to 15 ID-tagged items (E1…E15) covering metrics, logs, events and image history, **redacted** before any prompt.
+1. **Evidence pack:** up to 15 ID-tagged items (E1…E15): metrics, logs, events, image history and a **per-pod line** (node, node readiness, ready, restarts, CPU, p95, errors). It is **redacted** before any prompt.
 2. **Detective** returns a strict-JSON diagnosis: root cause, confidence, claims that each cite evidence IDs, and an action. It searches the runbooks first.
 3. **Citation validator:** a claim that quotes something not in the evidence is dropped.
-4. **Critic** agrees or objects. An objection whose citations are invalid is discarded, never counted as agreement.
-5. **Consensus is required** before anything is executed automatically. There is a 60 s deadline for the whole debate.
+4. **Critic** agrees or objects. An objection with invalid citations is discarded, never counted as agreement.
+5. **Consensus and valid citations are required** before anything runs automatically.
 
-**Visual:** chat-bubble mock-up of a Detective message (with "RB-01" runbook chip), then a Critic "agree" reply.
+> Real Detective output, node failure (F8): *"Worker node failure: sentinel-worker2 is NotReady, so the two api pods scheduled on it are not ready, leaving only 1/3 replicas serving."* Cites **RB-15**.
 
-**Speaker notes:** Prompt injection is contained: logs sit inside an untrusted `<evidence>` block, and a poisoned log line asking to "delete the database" is rejected by policy. `test_security.py` proves this.
+**Visual:** chat-bubble mock-up of that Detective message (with "RB-15" runbook chip), then a Critic "agree" reply.
+
+**Speaker notes:** Prompt injection is contained: logs sit inside an untrusted `<evidence>` block, and a poisoned log line asking to "delete the database" is rejected by policy (`test_security.py`). When one F8 run's citations failed validation, Sentinel waited for a human instead of acting. That is the gate doing its job.
 
 ---
 
-## Slide 6: Safety and governance
+## Slide 6: Adaption platform: what we use and why
+
+| Adaption component | Where it is used in Sentinel | Why we chose it |
+|---|---|---|
+| **Inference stack** `stack/sentinel-sre` (glm-5.3-flash, Responses API) | The **Detective** agent: one call per incident returning a strict-JSON diagnosis (`text.format` json_schema, low reasoning effort) | One stable `model_id` bundles the model, memory and tools, so the prompt code never changes when we tune the model. Schema-enforced output means no free-text parsing |
+| **Agentic memory** (on the stack) | After each verified fix, `remember_outcome` stores what worked; the Detective recalls it on the next similar incident | Sentinel gets better with use, without a vector DB of our own. **Reset agent memory** (dashboard) recreates the stack, so a live demo starts fresh |
+| **Datasets + retrieval index** (`file_search`) | 15 SRE runbooks (RB-01…RB-15, including worker node failure) uploaded and indexed; the Detective must search them before answering | Grounds the diagnosis in our own runbooks rather than model guesswork; every answer carries `kb_citations` (e.g. RB-15) that the dashboard shows |
+| **Chat completions, second model** (deepseek-v4-flash) | The **Critic** agent, which checks the Detective's claims and agrees or objects | A *different* model gives a more independent second opinion than self-review. Automatic action needs both to agree |
+| **Invent-a-Dataset** | 300 synthetic SRE incidents (quality grade A, 9.3) labelled restart / rollback / escalate | We had no real incident history. Invent gave a labelled test set in minutes, used by `eval_adaption.py` for accuracy and safe-rate scoring |
+| **Dataset evaluation** (quality grade) | Shown on the dashboard's Adaption panel next to the eval set | Shows the test data itself was checked, not just the model |
+| **Stack and dataset APIs + MCP plugin** | Dashboard status (stack, memory, index state, calls/tokens per provider); stack create/delete for memory reset; MCP tools used during development to create the stack, upload and index the KB | Everything is scriptable and visible: operators can see which AI path answered and what it cost |
+
+- **Fallback, so the loop never stops:** Adaption stack → Adaption chat → local Ollama → rule table.
+- **Privacy:** only redacted evidence is sent to the official Adaption endpoint; the API key is never logged or rendered.
+- **Not used yet:** AutoScientist fine-tuning on the Invent set (see "What's next").
+
+**Visual:** the Adaption cloud as a box with four tiles (Stack + memory, Runbook index, Critic model, Invent eval set), arrows from the Detective and Critic, and the dashboard's Adaption panel screenshot.
+
+**Speaker notes:** Each Adaption feature maps to one job: the stack *reasons*, memory *learns*, `file_search` *grounds*, a second model *challenges*, and Invent *measures*. That separation is why a wrong AI answer rarely becomes a wrong action.
+
+---
+
+## Slide 7: Safety and governance
 
 | Guardrail | How |
 |---|---|
 | Allowlist | Only `restart_container` (low risk, automatic) and `rollback_deployment` (high risk, needs approval) |
-| Scope | Acts only on containers labelled `sentinel.managed=true`; any action on Postgres is high risk |
+| Scope | Only `sentinel.managed=true` workloads; any action on Postgres is high risk |
+| Least privilege | In-cluster RBAC scoped to one namespace; nodes are read-only |
+| Precise targeting | Replaces only the faulty pod (or the pods on a dead node), never a healthy sibling |
 | Human approval | Token-protected Approve/Reject, 5-minute expiry |
-| Confidence gate | Automatic only with confidence ≥ 0.6, agent consensus and valid citations |
-| Limits | At most 2 attempts, then escalate; AUTONOMY kill switch |
-| Audit | Append-only log of every proposal, decision and action |
+| Confidence gate | Automatic only with confidence ≥ 0.6, consensus and valid citations |
+| Noise control | CPU anomalies need at least 50 % as well as a high z-score |
+| Limits and audit | At most 2 attempts, then escalate; AUTONOMY kill switch; append-only audit log |
 
 **Visual:** shield icon, plus a screenshot of the approval card.
 
-**Speaker notes:** The rule is that AI proposes and policy decides. The model can never perform an action outside the allowlist.
+**Speaker notes:** AI proposes and policy decides. The model can never perform an action outside the allowlist. Rollbacks are guarded against concurrent deployment changes, and an action interrupted by a Sentinel restart escalates instead of running twice.
 
 ---
 
-## Slide 7: Dashboard (agent chat and AST node map)
+## Slide 8: Dashboard: 3D Cluster → Pod → AST tree
 
-- Service health, alerts, active incidents and timeline.
-- **Agent communication:** the live Detective ↔ Critic debate, with evidence links and runbook citations.
-- **AST node map** of the demo app's source code:
-  - 🟢 **green:** a node is healthy and shows what the function does (from its docstring)
-  - 🔴 **red:** a node is faulty and shows which function failed and how (traceback / `node=` log marker)
-- **Adaption panel:** stack and memory status, runbook index, provider calls and tokens.
-- **AI evaluation panel:** accuracy charts and a confusion table.
-- One-click Markdown incident report.
+- **Cluster Head:** health badge, **"X / Y Pods Working"**, active incidents and alerts.
+- **Pod cards** sit on animated 3D edges. Only the pod with its own fault turns **crimson** (error) or **amber** (warning), and its edge pulses.
+- **Click a pod** to drill into its **internal AST call-graph**. The failing function glows, with fault type, value against baseline (e.g. `cpu: 100.39 vs 2.917`), time and an **Evidence** link.
+- **Zoom** with the scroll wheel or a trackpad pinch (cursor-anchored, 40–300 %), plus buttons and the `+` `-` `0` keys.
+- The selected pod and zoom level survive the live 2 s refresh. It is keyboard-accessible and respects reduced motion.
+- Also shown: the live Detective ↔ Critic debate, approvals, Adaption panel, AI evaluation charts, and a one-click incident report.
 
-**Visual:** full dashboard screenshot during F1, with the red node `process_report_batch` highlighted.
+**Visual:** two screenshots side by side: the cluster tree during F1 (one crimson pod at 99.8 % CPU, siblings green), and the pod's AST with `process_report_batch` marked FAILED.
 
-**Speaker notes:** The AST map is built with Python's standard `ast` module, so it needs no extra dependency. Fault location is deterministic, not guessed by the LLM.
+**Speaker notes:** The AST map is built with Python's standard `ast` module, so fault location is deterministic, not guessed by the LLM. All the 3D is CSS and SVG, with no WebGL library, so it works offline inside the cluster.
 
 ---
 
-## Slide 8: Live demo results
+## Slide 9: Live demo results
 
-| Fault | What happens | Detective / Critic | MTTR |
-|---|---|---|---|
-| **F1: CPU burn** (§4.1 scenario) | Latency spikes → restart executed automatically → verified | Restart, cites RB-01 (CPU saturation) / agree | **72 s** |
-| **F2: bad deploy** (`api:v2` returns HTTP 500) | Error spike → rollback **waits for human approval** → verified | Rollback, cites RB-05 (bad deployment) / agree | **106 s** (including approval) |
+**Kubernetes (3-node kind cluster):** `make k8s-demo F=<fault>`
 
-- Detective 4.9–6.4 s, Critic 2.5–3.4 s: the whole AI diagnosis takes under 10 s.
-- Every repeated run resolved with zero fallbacks.
+| Fault | Sentinel's response | MTTR |
+|---|---|---|
+| F1 CPU burn on one pod | Named the hot pod (99.9 % vs ~1 % on its siblings), replaced only it | **50.6–55.6 s** (3 runs) |
+| F3 CPU + errors | Replaced the faulty pod | **54.5 s** |
+| F5 process crash | Replaced the pod that crashed | **86.1 s** |
+| F6 memory leak (OOMKilled) | Diagnosed "OOM-killed", replaced that pod | **56.1 s** |
+| F7 readiness failure | Replaced the NotReady pod | **58.3 s** |
+| F8 **worker node down** | Diagnosed node failure (RB-15), moved both pods to the healthy node | **78.7 s** |
+| F2 bad deploy (`api:v2`) | Traced the error spike to the image change; rollback **held for approval** | human-gated |
 
-**Visual:** two side-by-side incident timelines (INVESTIGATING → VERIFYING → RESOLVED).
+**Docker Compose:** F1 CPU burn **72 s** (automatic) · F2 bad deploy **106 s** including approval.
 
-**Speaker notes:** Run it live with `bash scripts/demo.sh F1`, then `F2`. Approve the F2 rollback on the dashboard with the operator token.
+**Visual:** the table, plus one timeline (INVESTIGATING → VERIFYING → RESOLVED) for F8.
+
+**Speaker notes:** Every automatic run resolved and verified. In F8 the node was really stopped (`docker stop` of the kind worker), and the script always restores it. F4 (runaway database queries, Postgres restart needs approval) is wired up and refuses to run unless Postgres has its persistent volume.
 
 ---
 
-## Slide 9: Evaluating the AI honestly
+## Slide 10: Evaluating the AI honestly
 
 - **Test set:** 300 synthetic SRE incidents generated with **Adaption Invent** (quality grade A, 9.3), labelled restart, rollback or escalate.
 - **30 stratified cases, fixed seed:**
@@ -142,7 +179,8 @@ TRIVORA 2026, Project Sentinel. Each slide has its on-screen text, a suggested v
 | Mean latency | 4.9 s |
 
 - **Finding:** the model is *cautious* and escalates 7 of 10 restart cases, which the approval gate turns into "safe but slower". We did not tune prompts toward the labels.
-- Unit and security tests: **135 passing**, plus independent code review (Codex) at every stage.
+- **Engineering quality:** **206 automated tests** (engine, Kubernetes backend with fake API clients, demo scripts with stubbed `kubectl`/`docker`, security), and the dashboard verified in a real browser with Playwright. Codex reviewed the code at each stage (the latest dashboard and fault work is still pending review).
+- **Live testing found real bugs, now fixed:** for example, a too-short verify window for rescheduled pods, and a CPU false alarm at 7.5 %.
 
 **Visual:** bar chart of accuracy per action, plus a confusion matrix (both exported from the dashboard).
 
@@ -150,15 +188,15 @@ TRIVORA 2026, Project Sentinel. Each slide has its on-screen text, a suggested v
 
 ---
 
-## Slide 10: What's next
+## Slide 11: What's next
 
-- **Cloud:** deploy the same compose stack to an Azure D4ads_v7 VM with HTTPS in front of the dashboard.
-- **More faults:** memory leak / OOM, crash loop, database outage, traffic surge (detection exists; demos to add).
-- **Learning:** feed resolved incidents back as runbooks; fine-tune with Adaption AutoScientist on the Invent set.
-- **Wider actions:** scaling and isolation behind the same approval gate.
+- **Cloud:** the same manifests on a managed Kubernetes service (for example AKS), or the compose stack on an Azure D4ads_v7 VM, with HTTPS and auth in front of the dashboard.
+- **Cluster depth:** persistent incident store, node cordon/drain behind the approval gate, a descheduler for rebalancing, more than one namespace.
+- **Learning:** feed resolved incidents back as new runbooks; fine-tune with Adaption AutoScientist on the Invent set.
+- **Wider actions:** scaling and traffic isolation behind the same approval gate.
 
 **Thank you. Questions?**
 
 **Visual:** roadmap with 3 columns (Now / Next / Later).
 
-**Speaker notes:** Summary: detection is fast, diagnoses are grounded in evidence and debated by two models, fixes go through policy, and every fix is verified.
+**Speaker notes:** Summary: detection is fast, diagnoses are grounded in evidence and debated by two models, fixes go through policy and are verified, and it works on a real multi-pod cluster down to the exact faulty replica or node.

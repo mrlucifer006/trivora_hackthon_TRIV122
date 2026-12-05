@@ -1,0 +1,213 @@
+<section id="agent-chat" class="chat-panel" aria-labelledby="incident-title">
+  <header class="incident-header">
+    <a class="back-link" href="/?page=incidents">← All incidents</a>
+    <div class="split">
+      <div>
+        <h2 id="incident-title">Incident #{{ detail.id }} <span class="subtle">·</span> {{ detail.service }}</h2>
+        <div class="cluster">
+          <span class="badge {{ 'badge-ok' if detail.state == 'RESOLVED' else ('badge-bad' if detail.state == 'ESCALATED' else ('badge-warn' if detail.state == 'AWAITING_APPROVAL' else 'badge-info')) }}">{{ detail.state }}</span>
+          <span class="badge {{ 'badge-ok' if detail.ai_available else 'badge-warn' }}">{{ 'AI Available' if detail.ai_available else 'AI Unavailable (Rule Fallback)' }}</span>
+          <span class="subtle">Time to resolution {{ detail.mttr }}</span>
+        </div>
+      </div>
+      <a class="btn" href="/incidents/{{ detail.id }}/report">Download report</a>
+    </div>
+  </header>
+
+  <div class="chat-navigation split">
+    <h3>Agent conversation</h3>
+    <nav class="cluster" aria-label="Incident sections">
+      <a href="#evidence-pack">Evidence</a>
+      <a href="#incident-actions">Actions</a>
+      <a href="/?page=logs&amp;incident_id={{ detail.id }}">Logs</a>
+    </nav>
+  </div>
+
+  <div class="chat-viewport" tabindex="0" role="region" aria-label="Debate transcript">
+    <ol class="chat-list" role="list">
+      {% for turn in detail.debate %}
+      <li class="chat-turn{{ ' chat-turn-critic' if turn.raw_agent == 'Critic' else '' }}">
+        <span class="chat-avatar" aria-hidden="true">{{ 'C' if turn.raw_agent == 'Critic' else 'D' }}</span>
+        <article class="chat-bubble">
+          <div class="chat-header">
+            <strong>{{ turn.agent }}</strong>
+            {% if turn.raw_agent == 'Critic' and turn.content.verdict %}
+            <span class="badge {{ 'badge-ok' if turn.content.verdict == 'agree' else 'badge-warn' }}">
+              {{ turn.content.verdict | upper }}
+            </span>
+            {% endif %}
+          </div>
+          {% if turn.raw_agent == 'Detective' %}
+            <div>{{ turn.content.root_cause }}</div>
+            <p class="chat-meta">
+              Recommended: {{ turn.content.recommended_action }} (confidence {{ turn.content.confidence }})
+            </p>
+            {% if turn.content.claims %}
+            <ul>
+              {% for cl in turn.content.claims %}
+              <li>
+                {{ cl.text }}
+                {% for eid in cl.evidence_ids %}
+                  <a class="mono" href="#evidence-{{ eid }}">[{{ eid }}]</a>
+                {% endfor %}
+              </li>
+              {% endfor %}
+            </ul>
+            {% endif %}
+          {% else %}
+            <p class="chat-meta">Suggested: {{ turn.content.suggested_action }}</p>
+            {% if turn.content.objections %}
+            <ul>
+              {% for obj in turn.content.objections %}
+              <li>
+                {{ obj.text }}
+                {% for eid in obj.evidence_ids %}
+                  <a class="mono" href="#evidence-{{ eid }}">[{{ eid }}]</a>
+                {% endfor %}
+              </li>
+              {% endfor %}
+            </ul>
+            {% else %}
+            <div>No objections raised.</div>
+            {% endif %}
+          {% endif %}
+          {% if turn.kb_citations %}
+          <div class="chat-meta">
+            Runbook citations:
+            {% for cite in turn.kb_citations %}
+              <span class="badge badge-info">{{ cite.label }}</span>{% if cite.snippet %} <span>{{ cite.snippet }}</span>{% endif %}
+            {% endfor %}
+          </div>
+          {% endif %}
+          {% if turn.meta_line %}
+          <div class="chat-meta">
+            {{ turn.meta_line }}
+          </div>
+          {% endif %}
+          <footer class="chat-timestamp">{{ turn.ts }}</footer>
+        </article>
+      </li>
+      {% endfor %}
+    </ol>
+
+    {% if not detail.debate and not detail.thinking_label %}
+    <p class="chat-status">No messages recorded for this incident.</p>
+    {% endif %}
+
+    {% if detail.thinking_label %}
+    <div class="chat-status thinking">{{ detail.thinking_label }}</div>
+    {% endif %}
+
+    {% if detail.diagnosis %}
+    <div class="chat-status">
+      {% if not detail.ai_available %}
+        <span class="badge badge-warn">AI UNAVAILABLE — RULE FALLBACK USED</span>
+      {% elif detail.diagnosis.consensus %}
+        <span class="badge badge-ok">CONSENSUS REACHED</span>
+      {% else %}
+        <span class="badge badge-warn">NO CONSENSUS — HUMAN APPROVAL REQUIRED</span>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+<section id="incident-diagnosis">
+  <h2>AI Root Cause &amp; Claims</h2>
+  {% if detail.diagnosis %}
+  <p>
+    <strong>Root Cause:</strong> {{ detail.diagnosis.root_cause }}
+  </p>
+  <p>
+    <span class="badge badge-info">Confidence: {{ detail.diagnosis.confidence_pct }}</span>
+    <span class="badge {{ 'badge-ok' if detail.diagnosis.consensus else 'badge-warn' }}">
+      {{ 'Consensus' if detail.diagnosis.consensus else 'No Consensus' }}
+    </span>
+    <span class="badge {{ 'badge-ok' if detail.diagnosis.citations_valid else 'badge-bad' }}">
+      {{ 'Citations Valid' if detail.diagnosis.citations_valid else 'Citations Invalid' }}
+    </span>
+    <span class="badge badge-muted">Action: {{ detail.diagnosis.recommended_action }}</span>
+  </p>
+  {% if detail.diagnosis.claims %}
+  <ul>
+    {% for claim in detail.diagnosis.claims %}
+    <li>
+      {{ claim.text }}
+      {% for eid in claim.evidence_ids %}
+        <a class="mono" href="#evidence-{{ eid }}">[{{ eid }}]</a>
+      {% endfor %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% else %}
+  <p style="color: var(--muted);">Diagnosis pending...</p>
+  {% endif %}
+</section>
+
+<section id="evidence-pack">
+  <h2>Evidence Pack</h2>
+  {% if detail.evidence %}
+  {% for ev in detail.evidence %}
+  <div class="ev-item mono" id="evidence-{{ ev.id }}" tabindex="-1">
+    <strong>[{{ ev.id }}]</strong> ({{ ev.kind }})
+    <pre>{{ ev.content }}</pre>
+  </div>
+  {% endfor %}
+  {% else %}
+  <p style="color: var(--muted);">No evidence items.</p>
+  {% endif %}
+</section>
+
+<section id="incident-actions">
+  <h2>Actions &amp; Approvals</h2>
+  {% if detail.actions %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Incident actions table">
+    <table>
+      <thead>
+        <tr>
+          <th>Action</th>
+          <th>Risk</th>
+          <th>Status</th>
+          <th>By / Result</th>
+          <th>Decision</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for act in detail.actions %}
+        <tr>
+          <td class="mono">{{ act.type }}({{ act.target }})</td>
+          <td><span class="badge {{ 'badge-bad' if act.risk == 'high' else 'badge-ok' }}">{{ act.risk }}</span></td>
+          <td><span class="badge badge-info">{{ act.status }}</span></td>
+          <td class="mono">{{ act.approved_by }} / {{ act.result }}</td>
+          <td>
+            {% if act.status == 'AWAITING_APPROVAL' %}
+            {{ decision_forms(act.id) }}
+            {% else %}
+            -
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color: var(--muted);">No actions proposed yet.</p>
+  {% endif %}
+</section>
+
+<section id="incident-verification">
+  <h2>Verification</h2>
+  {% if detail.verifications %}
+  {% for ver in detail.verifications %}
+  <div class="ev-item">
+    <span class="badge {{ 'badge-ok' if ver.passed else 'badge-bad' }}">{{ 'PASSED' if ver.passed else 'FAILED' }}</span>
+    <div class="mono">Before: {{ ver.before_json }}</div>
+    <div class="mono">After: {{ ver.after_json }}</div>
+  </div>
+  {% endfor %}
+  {% else %}
+  <p style="color: var(--muted);">No verification results yet.</p>
+  {% endif %}
+</section>

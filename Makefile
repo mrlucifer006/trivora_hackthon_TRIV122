@@ -1,6 +1,6 @@
 F ?= F1
 
-.PHONY: up down demo eval test
+.PHONY: up down demo eval test k8s-up k8s-down k8s-demo k8s-status help
 
 up:
 	docker build --build-arg API_VERSION=v1 -t api:v1 ./demo-app/api
@@ -18,3 +18,21 @@ eval:
 
 test:
 	python3 -m pytest sentinel/tests -q -p no:cacheprovider
+
+k8s-up:
+	bash scripts/k8s-up.sh
+
+k8s-down:
+	bash scripts/k8s-down.sh
+
+# Usage: make k8s-demo F=F1..F8 [POD=<name>]  (e.g. make k8s-demo F=F5 POD=api-...)
+k8s-demo: export F := $(F)
+k8s-demo:
+	bash scripts/k8s-demo.sh "$$F"
+
+k8s-status:
+	PATH="$$HOME/.local/bin:$$PATH" kubectl --context kind-sentinel -n sentinel-demo get pods -o wide
+
+help:
+	@echo "Targets: up, down, demo F=F1|F2, eval, test, k8s-up, k8s-down, k8s-status"
+	@echo "         make k8s-demo F=F1..F8 [POD=<name>]  (e.g. make k8s-demo F=F5 POD=...)"

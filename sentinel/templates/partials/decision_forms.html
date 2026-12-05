@@ -1,0 +1,11 @@
+{% macro decision_forms(action_id) %}
+<div class="decision-forms">
+  {% for approve, label in (('true', 'Approve'), ('false', 'Reject')) %}
+  <form method="post" action="/actions/{{ action_id }}/decide">
+    <input type="hidden" name="approve" value="{{ approve }}" />
+    <input type="password" name="token" placeholder="Token" class="token-sync" aria-label="Operator token for {{ label | lower }}" />
+    <button type="submit">{{ label }}</button>
+  </form>
+  {% endfor %}
+</div>
+{% endmacro %}

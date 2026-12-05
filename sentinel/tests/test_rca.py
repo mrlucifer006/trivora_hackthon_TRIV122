@@ -825,7 +825,7 @@ def test_adaption_provider_request_response_and_debate_meta(monkeypatch):
         assert det_body["tools"] == [
             {
                 "type": "file_search",
-                "dataset_ids": ["8def8c3c-00af-4226-b157-f6483d70bd04"],
+                "dataset_ids": ["a21e754b-a02a-4285-9f93-39f06da1e41c"],
                 "search_mode": "hybrid",
             }
         ]
