@@ -75,7 +75,7 @@ This document gives every bullet in the problem statement a **stable requirement
 |---|---|---|---|---|---|---|
 | FR-3.4.1 | Recommend appropriate recovery actions | Each incident gets a recommended action chosen **only** from the runbook catalogue, with rationale and risk level | M | PDR §5.4, §5.5 | P4 | F1–F6 |
 | FR-3.4.2 | Generate actionable remediation workflows | The workflow is an ordered JSON plan: pre-check → state snapshot → action → verification → rollback step. It is rendered on the dashboard | M | PDR §5.5 | P4 | E2E |
-| FR-3.4.3 | Support controlled execution of authorised recovery operations | The executor runs only allowlisted action types on `sentinel.managed=true` containers. It enforces a rate limit (≤ 3 actions per incident, ≤ 10 per hour), a replica cap, a dry-run mode and a global kill switch | M | PDR §5.4, §5.5 | P4 | Unit |
+| FR-3.4.3 | Support controlled execution of authorised recovery operations | The executor runs only allowlisted action types on `sentinel.managed=true` containers. It enforces a rate limit (≤ 3 actions per incident, ≤ 10 per hour), a replica cap, a dry-run mode and a global kill switch. A low-risk action is promoted to approval when confidence < 0.65 or grounding rate < 0.90 | M | PDR §5.4, §5.5 | P4 | Unit |
 | FR-3.4.4 | Maintain records of actions performed | The audit log is append-only: who/what/when/why, pre-state, result, approval. It can be exported | M | PDR §5.4 | P4 | Unit + E2E |
 | FR-3.4.5 | Provide human approval mechanisms for sensitive operations | The policy YAML sets risk classes. Medium/high actions enter `AWAITING_APPROVAL` with token-authenticated Approve/Reject on the dashboard. On timeout the incident escalates and is **never** auto-executed | M | PDR §5.4, §7 | P4, P6 | F4 (rollback needs approval) |
 
@@ -122,7 +122,7 @@ This document gives every bullet in the problem statement a **stable requirement
 |---|---|---|---|---|---|---|
 | INN-1 | Automatically restart failed services | `restart_container` is low risk and autonomous | M | PDR §5.5 | P4 | F3 |
 | INN-2 | Scale infrastructure based on detected demand | `scale_service` (Compose replicas behind nginx) runs within the replica cap | M | PDR §5.5 | P4 | F6 |
-| INN-3 | Identify and isolate unhealthy components | `isolate_container` removes the container from the load-balancer network (medium risk) | S | PDR §5.5 | P4 | F5 variant |
+| INN-3 | Identify and isolate unhealthy components | The nginx passive circuit breaker (`max_fails=3 fail_timeout=15s`) isolates a failing replica automatically. `isolate_container` removes a whole container from the load-balancer network (medium risk) | S | PDR §5.5 | P4 | F5 variant |
 | INN-4 | Roll back problematic deployments in a controlled environment | `rollback_deployment` redeploys the previous image tag. It is high risk and needs approval | M | PDR §5.5 | P4 | F4 |
 | INN-5 | Learn from historical incidents and previous recovery outcomes | The knowledge base retrieves similar past incidents, and an action's prior success rate boosts its ranking | S | PDR §5.6 | P5 | F1 rerun (second run picks the proven action first) |
 | INN-6 | Coordinate multiple AI agents to investigate and resolve complex failures | MVP: Detective + Critic. Stretch: 1-round Free-MAD with Detective, Architect, Engineer and Critic, scored by the Chair | S | PDR §5.3 | P3, PX | F5 |
@@ -154,7 +154,7 @@ This document gives every bullet in the problem statement a **stable requirement
 | NFR-5.1.2 | Explain the role of the AI models and techniques | A model/technique table (role, inputs, outputs, guardrails) appears in PDR §8 and the README | M | PDR §8 | P9 | Doc |
 | NFR-5.1.3 | Use AI meaningfully for investigation, RCA, remediation planning or decision-making | All four are covered. The LLM picks from allowlisted actions and never emits free-form commands | M | PDR §5.3, §8 | P3, P4 | E2E |
 | NFR-5.1.4 | Include an appropriate evaluation of AI-generated outputs | **Online:** schema validation, the grounding check, Critic review. **Offline:** an eval suite over F1–F6 reporting RCA top-1 accuracy, grounding pass rate, action correctness, TTD, MTTR, recovery success, false-positive rate and LLM latency | M | PDR §8, §11 | P3, P8 | Eval report |
-| NFR-5.1.5 | Implement responsible handling of operational information and AI recommendations | No data leaves the VM (local LLM). Secrets and PII are redacted before prompts. Logs are treated as untrusted input (prompt-injection defence). AI recommendations are labelled with confidence and evidence | M | PDR §8 | P3 | Unit (redaction tests) |
+| NFR-5.1.5 | Implement responsible handling of operational information and AI recommendations | No data leaves the VM (local LLM). Secrets and PII are redacted before prompts. Logs are treated as untrusted input (prompt-injection defence). AI recommendations are labelled with confidence and evidence | M | PDR §8 | P3 | Unit (redaction + `test_security.py` prompt injection) |
 | NFR-5.1.6 | Ensure destructive actions are not executed without safeguards | Risk classes, the approval gate, the pre-action snapshot, rollback, rate limits and the kill switch | M | PDR §5.4 | P4 | Unit + F4 |
 
 ### 4.2 Cloud Computing (§5.2)
@@ -254,7 +254,7 @@ Every mandatory item in §3, §4.1, §5, §6 and §7 is a **Must**. Optional §4
 |---|---|---|---|
 | NFR-T1 | Time-to-Detect (TTD) | ≤ 15 s (3 polls of 5 s) | Synthesis upgrade #3 |
 | NFR-T2 | Tier-1 action execution after decision | ≤ 30 s | Synthesis upgrade #2 |
-| NFR-T3 | End-to-end MTTR for low-risk faults (excluding human approval wait) | ≤ 120 s, including the 30–60 s verification window | Synthesis upgrades #2 and #5 |
+| NFR-T3 | End-to-end MTTR for low-risk faults (excluding human approval wait) | ≤ 120 s, including the 30–60 s verification window (budget ≈ 105 s; see PDR §10.4) | Synthesis upgrades #2 and #5 |
 | NFR-T4 | RCA top-1 accuracy on F1–F6 | ≥ 80 % | RCACopilot / LATS-RCA as reference points |
 | NFR-T5 | Grounding pass rate (claims with valid citations) | ≥ 90 % after validation; 100 % of displayed claims grounded | RCAgent |
 | NFR-T6 | Unapproved high-risk actions executed | 0 | §5.1, §7 |
