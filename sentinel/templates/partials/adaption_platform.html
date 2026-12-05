@@ -1,0 +1,83 @@
+<section id="adaption-platform">
+  <h2>Adaption Platform</h2>
+  <div class="grid-2">
+    <div>
+      <table>
+        <tbody>
+          <tr>
+            <th>Stack</th>
+            <td class="mono">
+              {% set stack = adaption_platform.status.stack %}
+              {% if stack.available %}
+                {% set mem = stack.agentic_memory if (stack.agentic_memory is defined and stack.agentic_memory is not none) else stack.memory %}
+                {% set self_imp = stack.self_improvement if stack.self_improvement is defined else none %}
+                {{ stack.name }}
+                <span class="badge {{ 'badge-ok' if mem else 'badge-muted' }}">
+                  {{ 'memory on' if mem else 'memory off' }}
+                </span>
+                <span class="mono" style="color: var(--muted);">model={{ stack.model or '-' }}, status={{ stack.status or '-' }}, agentic_memory={{ ('on' if mem else 'off') if (mem is defined and mem is not none) else '-' }}, self_improvement={{ ('on' if self_imp else 'off') if (self_imp is defined and self_imp is not none) else '-' }}</span>
+              {% else %}
+                <span class="badge badge-warn">Unavailable</span>
+                <span class="mono" style="color: var(--muted);">{{ stack.error }}</span>
+              {% endif %}
+            </td>
+          </tr>
+          <tr>
+            <th>KB Dataset</th>
+            <td class="mono">
+              {% if adaption_platform.status.kb.available %}
+                rows={{ adaption_platform.status.kb.rows if adaption_platform.status.kb.rows is not none else '-' }},
+                status={{ adaption_platform.status.kb.status }},
+                index={{ adaption_platform.status.kb.index_status }}
+              {% else %}
+                <span class="badge badge-warn">Unavailable</span>
+                <span class="mono" style="color: var(--muted);">{{ adaption_platform.status.kb.error }}</span>
+              {% endif %}
+            </td>
+          </tr>
+          <tr>
+            <th>Eval Dataset</th>
+            <td class="mono">
+              {% if adaption_platform.status.eval.available %}
+                rows={{ adaption_platform.status.eval.row_count if adaption_platform.status.eval.row_count is not none else '-' }},
+                status={{ adaption_platform.status.eval.status }}
+                {% if adaption_platform.status.eval.evaluation %}
+                  (quality: {{ adaption_platform.status.eval.evaluation.grade_before or '-' }} &rarr; {{ adaption_platform.status.eval.evaluation.grade_after or '-' }})
+                {% endif %}
+              {% else %}
+                <span class="badge badge-warn">Unavailable</span>
+                <span class="mono" style="color: var(--muted);">{{ adaption_platform.status.eval.error }}</span>
+              {% endif %}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div>
+      <h3>Per-Provider Calls &amp; Tokens</h3>
+      {% if adaption_platform.providers %}
+      <table>
+        <thead>
+          <tr>
+            <th>Provider</th>
+            <th>Calls</th>
+            <th>Tokens</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for prov in adaption_platform.providers %}
+          <tr>
+            <td>{{ prov.provider }}</td>
+            <td class="mono">{{ prov.calls }}</td>
+            <td class="mono">{{ prov.tokens }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p style="color: var(--muted);">No AI debate calls recorded yet.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>

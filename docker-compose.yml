@@ -1,0 +1,96 @@
+name: sentinel
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: sentinel
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d sentinel"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    labels:
+      sentinel.managed: "true"
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./demo-app/api
+      args:
+        API_VERSION: ${API_TAG:-v1}
+    image: api:${API_TAG:-v1}
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/sentinel
+      SENTINEL_TOKEN: ${SENTINEL_TOKEN:?SENTINEL_TOKEN must be set}
+      API_TAG: ${API_TAG:-v1}
+      API_VERSION: ${API_TAG:-v1}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    labels:
+      sentinel.managed: "true"
+      sentinel.depends_on: postgres
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  sentinel:
+    build:
+      context: .
+      dockerfile: sentinel/Dockerfile
+    command: ["uvicorn", "sentinel.app:app", "--host", "0.0.0.0", "--port", "8080"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      SENTINEL_DB: /data/sentinel.db
+      SENTINEL_TOKEN: ${SENTINEL_TOKEN:?SENTINEL_TOKEN must be set}
+      PROM_URL: http://prometheus:9090
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:4b}
+      ADAPTION_API_KEY: ${ADAPTION_API_KEY:-${ADOPTION_KEY:-}}
+      ADAPTION_MODEL: ${ADAPTION_MODEL:-glm-5.3-flash}
+      ADAPTION_BASE_URL: ${ADAPTION_BASE_URL:-https://api.prod.adaptionlabs.ai}
+      ADAPTION_REASONING_EFFORT: ${ADAPTION_REASONING_EFFORT:-low}
+      ADAPTION_STACK: ${ADAPTION_STACK:-stack/sentinel-sre}
+      ADAPTION_CRITIC_MODEL: ${ADAPTION_CRITIC_MODEL:-deepseek-v4-flash}
+      ADAPTION_KB_DATASET_ID: ${ADAPTION_KB_DATASET_ID:-8def8c3c-00af-4226-b157-f6483d70bd04}
+      ADAPTION_EVAL_DATASET_ID: ${ADAPTION_EVAL_DATASET_ID:-9f413652-e1d3-4912-bdbe-6efbca811be5}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      AUTONOMY: ${AUTONOMY:-on}
+      API_SOURCE_DIR: /workspace/demo-app/api
+      COMPOSE_FILE: /workspace/docker-compose.yml
+      API_TAG: ${API_TAG:-v1}
+    ports:
+      - "8080:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - .:/workspace:ro
+      - sentinel_data:/data
+    depends_on:
+      - prometheus
+      - api
+    restart: unless-stopped
+
+volumes:
+  pg_data:
+  sentinel_data:

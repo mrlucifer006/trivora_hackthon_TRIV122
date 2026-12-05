@@ -1,0 +1,19 @@
+autonomy: "on"
+managed_label: "sentinel.managed=true"
+managed_targets:
+  - api
+  - postgres
+max_attempts_per_incident: 2
+min_confidence: 0.6
+approval_timeout_s: 300
+
+actions:
+  restart_container:
+    risk: low
+    description: Restart a managed container
+  rollback_deployment:
+    risk: high
+    description: Roll back api deployment to v1
+
+high_risk_targets:
+  - postgres

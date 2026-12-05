@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Project Sentinel</title>
+  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --green: #16a34a;
+      --green-bg: #052e16;
+      --red: #dc2626;
+      --red-bg: #450a0a;
+      --amber: #d97706;
+      --amber-bg: #451a03;
+      --blue: #2563eb;
+      --blue-bg: #172554;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      font-size: 14px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: #020617;
+      border-bottom: 1px solid var(--border);
+    }
+    header h1 { margin: 0; font-size: 18px; }
+    .provider-panel {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 5px 10px;
+      border-radius: 6px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .provider-title {
+      color: var(--muted);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      font-size: 11px;
+    }
+    .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    main { padding: 16px 20px; max-width: 1440px; margin: 0 auto; }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin-bottom: 16px;
+    }
+    h2 { margin: 0 0 10px 0; font-size: 15px; color: #f8fafc; }
+    h3 { margin: 12px 0 6px 0; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    a { color: #60a5fa; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .badge-ok { background: var(--green-bg); color: #86efac; border-color: var(--green); }
+    .badge-bad { background: var(--red-bg); color: #fca5a5; border-color: var(--red); }
+    .badge-warn { background: var(--amber-bg); color: #fcd34d; border-color: var(--amber); }
+    .badge-info { background: var(--blue-bg); color: #93c5fd; border-color: var(--blue); }
+    .badge-muted { background: #0f172a; color: var(--muted); border-color: var(--border); }
+    input[type="password"], input[type="text"] {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 5px 8px;
+      font-size: 13px;
+    }
+    button, .btn {
+      display: inline-block;
+      padding: 5px 11px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: #334155;
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-approve { background: var(--green); border-color: #15803d; }
+    .btn-reject { background: var(--red); border-color: #b91c1c; }
+    .chat-list { display: flex; flex-direction: column; gap: 10px; }
+    .chat-turn {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 12px;
+    }
+    .chat-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+    .thinking {
+      padding: 8px 12px;
+      border-radius: 6px;
+      background: var(--blue-bg);
+      border: 1px dashed var(--blue);
+      color: #bfdbfe;
+      font-style: italic;
+    }
+    .svg-wrap { overflow-x: auto; background: #0f172a; border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .ev-item { padding: 4px 6px; border-radius: 4px; margin-bottom: 4px; background: #0f172a; border: 1px solid var(--border); }
+    .ev-item:target { border-color: #60a5fa; background: #172554; }
+    ul { margin: 4px 0; padding-left: 18px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Project Sentinel</h1>
+    </div>
+    {% include "partials/ai_provider.html" %}
+    <div class="toolbar">
+      <span class="badge {{ 'badge-ok' if autonomy_on else 'badge-warn' }}">
+        AUTONOMY: {{ 'ON' if autonomy_on else 'OFF' }}
+      </span>
+      <label for="sentinel-token" style="color: var(--muted); font-size: 12px;">Operator Token:</label>
+      <input id="sentinel-token" type="password" placeholder="SENTINEL_TOKEN" autocomplete="off" />
+    </div>
+  </header>
+
+  <main>
+    <div id="live-dashboard"
+         hx-get="/partials/dashboard{{ '?incident_id=' ~ pinned_incident_id if pinned_incident_id else '' }}"
+         hx-trigger="every 2s"
+         hx-swap="innerHTML">
+      {% include "partials/dashboard.html" %}
+    </div>
+  </main>
+
+  <script>
+    function syncTokens() {
+      var top = document.getElementById("sentinel-token");
+      if (!top) return;
+      document.querySelectorAll(".token-sync").forEach(function (el) {
+        if (!el.matches(":focus") && top.value) {
+          el.value = top.value;
+        }
+      });
+    }
+    document.addEventListener("input", function (ev) {
+      if (ev.target && ev.target.id === "sentinel-token") syncTokens();
+    });
+    document.body.addEventListener("htmx:afterSwap", syncTokens);
+  </script>
+</body>
+</html>

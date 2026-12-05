@@ -259,3 +259,57 @@ Must covers the core challenge and team-selected submission criteria. The first 
 | NFR-T5 | Evidence support | ≥ 90 % of proposed claims supported before filtering and 100 % of displayed claims supported. Report citation validity and abstentions separately. | PDR §8.2, OpenRCA 2.0 |
 | NFR-T6 | Unapproved high-risk actions executed | 0 | §5.1, §7 |
 | NFR-T7 | LLM-unavailable degradation | Tier-1 deterministic runbook still executes, flagged "AI unavailable" | §5.2 |
+
+---
+
+## 10. As-built status (lean build, 5 Dec 2026)
+
+The status of every requirement ID against the code that was actually built. "Partial" means part of the requirement is met and the rest is descoped or pending; the "Where" column names the file or plan section. Note the naming clash: the **demo** faults are called F1 (CPU) and F2 (bad deploy); bad deploy is **F4** in the table below.
+
+| Requirement ID | Status | Where |
+|---|---|---|
+| F1 | Implemented | `scripts/demo.sh F1`; live MTTR 72–80 s, auto restart |
+| F2 | Partial | OOM/die Docker events are immediate critical alerts (`detector.py`), runbook RB-02/03; no leak demo |
+| F3 | Partial | `die` event → critical alert → restart rule; not a scripted demo |
+| F4 | Implemented | `scripts/demo.sh F2` (api:v2 deploy); approved rollback, live MTTR ~106 s |
+| F5 | Partial | `sentinel.depends_on` correlation; any action on postgres is high risk → approval/escalation |
+| F6 | Descoped | Latency anomaly is detected, but scaling is descoped (implementation_plan.md §8) |
+| FR-3.1.1 – FR-3.1.5 | Implemented | `monitor.py` (Prometheus + Docker stats/logs/events), `detector.py`, dashboard |
+| FR-3.2.1 – FR-3.2.4 | Implemented | `detector.py`: Z-score, 3-of-4 breach rule, warm-up and frozen baseline |
+| FR-3.3.1 – FR-3.3.5 | Implemented | `rca.py` evidence pack + cited claims; `depends_on` correlation; `astmap.py` |
+| FR-3.4.1 – FR-3.4.5 | Implemented | `governance.py` (allowlist, token approval, expiry), `executor.py`, audit table |
+| FR-3.5.1 – FR-3.5.5 | Implemented | `verifier.py` (30 s window, next action, escalate), incident history |
+| FR-3.6.1 – FR-3.6.5 | Implemented | Dashboard: health, alerts, incidents, agent chat, AST map, report export |
+| FR-4.1.1 – FR-4.1.4 | Implemented | Detector + two-agent debate |
+| FR-4.1.5 | Partial | Restart is implemented; scale is descoped |
+| FR-4.1.6 – FR-4.1.8 | Implemented | Verifier, incident record, approval for high-risk actions |
+| INN-1 | Implemented | `restart_container` (low risk, auto) |
+| INN-2 | Descoped | implementation_plan.md §8 |
+| INN-3 | Partial | AST node map identifies the failing function; container isolation is descoped |
+| INN-4 | Implemented | `rollback_deployment` (high risk, token approval) |
+| INN-5 | Partial | Adaption stack agentic memory of incident outcomes + runbook `file_search`; no similar-incident retrieval |
+| INN-6 | Implemented | Detective (Adaption stack, glm-5.3-flash) + Critic (deepseek-v4-flash) debate |
+| ADV-1 | Descoped | implementation_plan.md §8 |
+| ADV-2 | Partial | LLM reads redacted logs; no Drain3 log mining |
+| ADV-3 | Implemented | Two-agent debate with consensus gate |
+| ADV-4 | Partial | `depends_on` labels + AST node map |
+| ADV-5 | Implemented | Detect → diagnose → act → verify loop |
+| ADV-6, ADV-7 | Descoped | implementation_plan.md §8 |
+| ADV-8 | Partial | 14 runbooks indexed in Adaption, searched via `file_search` |
+| NFR-5.1.1 – NFR-5.1.3 | Implemented | `rca.py`, PDR.md as-built scope |
+| NFR-5.1.4 | Implemented | `scripts/eval_adaption.py` (300-case Invent set; 30-case run: 53.3% accuracy, 0 errors, 83.3% safe rate), `scripts/eval.py` |
+| NFR-5.1.5 | Implemented | Redaction, untrusted `<evidence>` block, `test_security.py` |
+| NFR-5.1.6 | Implemented | Allowlist, approval, AUTONOMY kill switch, max 2 attempts |
+| NFR-5.2.1, NFR-5.2.2 | Partial | Runs locally; Azure VM deployment (D4ads_v7) is pending |
+| NFR-5.2.3 – NFR-5.2.5 | Implemented | PDR.md; LLM fallback chain; verifier |
+| NFR-5.3.1 – NFR-5.3.6 | Implemented | PDR.md technology table, README |
+| D-6.1 | Implemented | Docker Compose stack |
+| D-6.2 | Partial | Cloud deployment pending |
+| D-6.3 – D-6.6 | Implemented | PDR.md, README, `scripts/demo.sh`, Makefile |
+| R-7.1, R-7.6, R-7.7 | N/A (team) | — |
+| R-7.2 – R-7.5, R-7.8, R-7.9 | Implemented | README disclosures, redaction, `sentinel.managed` label scope, approvals |
+| REC-8.1 – REC-8.5 | Implemented | See FR-3.x |
+| REC-8.6 | Partial | Adaption stack memory |
+| REC-8.7 | Partial | Low-risk faults heal without a human; cost optimisation descoped |
+| NFR-T1 – NFR-T3 | Implemented | Live: F1 MTTR 72–80 s, F2 MTTR ~106 s including approval |
+| NFR-T4 | Partial | F1/F2 diagnosed correctly live; F3–F6 not demoed; Invent action accuracy is a different metric |

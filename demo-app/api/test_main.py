@@ -1,0 +1,33 @@
+"""Unit tests for the demo FastAPI application."""
+
+from fastapi.testclient import TestClient
+
+import main as demo_main
+
+
+def test_metrics_use_route_templates_and_fixed_unmatched_label(monkeypatch):
+    """Unmatched 404 paths must share the fixed 'unmatched' label to bound cardinality."""
+    monkeypatch.setattr(demo_main, "check_db", lambda: None)
+    client = TestClient(demo_main.app)
+
+    assert client.get("/health").status_code == 200
+    assert client.get("/nonexistent-path-alpha").status_code == 404
+    assert client.get("/nonexistent-path-beta").status_code == 404
+
+    metrics_text = client.get("/metrics").text
+    assert 'path="/health"' in metrics_text
+    assert 'path="unmatched"' in metrics_text
+    assert "/nonexistent-path-alpha" not in metrics_text
+    assert "/nonexistent-path-beta" not in metrics_text
+
+
+def test_fault_cpu_requires_configured_token(monkeypatch):
+    """POST /fault/cpu rejects requests when token is unset or mismatched."""
+    client = TestClient(demo_main.app)
+
+    monkeypatch.delenv("SENTINEL_TOKEN", raising=False)
+    assert client.post("/fault/cpu").status_code == 403
+    assert client.post("/fault/cpu", headers={"X-Sentinel-Token": "changeme"}).status_code == 403
+
+    monkeypatch.setenv("SENTINEL_TOKEN", "strong-secret")
+    assert client.post("/fault/cpu", headers={"X-Sentinel-Token": "wrong"}).status_code == 403
