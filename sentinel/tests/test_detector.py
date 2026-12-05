@@ -45,7 +45,7 @@ def test_warmup_suppresses_metric_alerts():
         for i in range(11):
             t = 1000.0 + i * 5.0
             val = 5.0 if i >= 8 else 0.1
-            assert det.observe([_sample("api", p95=val, cpu=90.0 if i >= 8 else 10.0)], [], now=t) == []
+            assert det.observe([_sample("api", p95=val, cpu=60.0 if i >= 8 else 10.0)], [], now=t) == []
         assert db.query(conn, "SELECT * FROM incidents") == []
         assert db.query(conn, "SELECT * FROM alerts") == []
     finally:
@@ -303,5 +303,46 @@ def test_two_minute_eviction_and_opening_poll_freeze():
             assert len(db.query(conn2, "SELECT * FROM incidents")) == 1
         finally:
             conn2.close()
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("state", ["VERIFYING", "AWAITING_APPROVAL"])
+def test_new_kind_of_alert_is_not_swallowed_by_diagnosed_incident(state):
+    """A new anomaly type on a service whose incident is verifying/awaiting approval opens its own incident."""
+    conn = db.connect(":memory:")
+    try:
+        det = Detector(conn, {})
+        first = det.observe([], [{"service": "api", "type": "die", "ts": 1000.0}], now=1000.0)
+        assert len(first) == 1
+        db.update(conn, "incidents", first[0], state=state)
+
+        # The same signal again belongs to the incident being handled.
+        assert det.observe([], [{"service": "api", "type": "die", "ts": 1010.0}], now=1010.0) == []
+
+        # A different signal (e.g. a CPU burn while a rollback waits for approval) gets a fresh incident.
+        second = det.observe([], [{"service": "api", "type": "oom", "ts": 1020.0}], now=1020.0)
+        assert len(second) == 1 and second[0] != first[0]
+
+        # Follow-up alerts join the newest open incident instead of opening more.
+        assert det.observe([], [{"service": "api", "type": "unhealthy", "ts": 1025.0}], now=1025.0) == []
+        rows = db.query(conn, "SELECT incident_id, metric FROM alerts ORDER BY id")
+        assert [r["incident_id"] for r in rows] == [first[0], first[0], second[0], second[0]]
+    finally:
+        conn.close()
+
+
+def test_hard_limit_breach_alerts_during_warmup_and_is_not_learned():
+    """A fault injected right after start (error_rate 50 %) is detected even before the baseline is warm."""
+    conn = db.connect(":memory:")
+    try:
+        det = Detector(conn, {})
+        assert det.observe([_sample("api", error_rate=0.5)], [], now=1000.0) == []
+        assert det.observe([_sample("api", error_rate=0.5)], [], now=1005.0) == []
+        ids = det.observe([_sample("api", error_rate=0.5)], [], now=1010.0)
+        assert len(ids) == 1
+        assert db.query(conn, "SELECT metric FROM alerts")[0]["metric"] == "error_rate"
+        assert db.query(conn, "SELECT severity FROM incidents WHERE id = ?", (ids[0],))[0]["severity"] == "critical"
+        assert all(v < 0.1 for _, v in det._windows.get(("api", "error_rate"), []))
     finally:
         conn.close()

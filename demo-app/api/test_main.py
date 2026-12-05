@@ -31,3 +31,18 @@ def test_fault_cpu_requires_configured_token(monkeypatch):
 
     monkeypatch.setenv("SENTINEL_TOKEN", "strong-secret")
     assert client.post("/fault/cpu", headers={"X-Sentinel-Token": "wrong"}).status_code == 403
+
+
+def test_fault_page_and_error_fault(monkeypatch):
+    """The fault page renders; /fault/errors needs the token and makes /work fail."""
+    client = TestClient(demo_main.app)
+    assert "F1: CPU burn" in client.get("/fault").text
+
+    monkeypatch.setenv("SENTINEL_TOKEN", "strong-secret")
+    monkeypatch.setattr(demo_main, "_error_fault_on", False)
+    assert client.post("/fault/errors", headers={"X-Sentinel-Token": "wrong"}).status_code == 403
+    assert demo_main._error_fault_on is False
+    assert client.post("/fault/errors", headers={"X-Sentinel-Token": "strong-secret"}).status_code == 200
+
+    monkeypatch.setattr(demo_main.random, "random", lambda: 0.0)
+    assert client.get("/work").status_code == 500

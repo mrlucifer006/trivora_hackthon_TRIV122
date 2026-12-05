@@ -306,6 +306,10 @@ def test_ast_svg_node_map_f1_f2_and_recovery(monkeypatch):
             assert "FAILED" in res_f2.text
             assert f"Evidence E{ev2}" in res_f2.text
             assert "error_rate: 0.500 vs 0.000" in res_f2.text
+
+            # Escalated is terminal too (matches the services table) -> green
+            db.update(conn, "incidents", inc2, state="ESCALATED")
+            assert "FAILED" not in client.get("/partials/dashboard").text
     finally:
         _close_connection(conn, engine)
 
@@ -517,13 +521,11 @@ def test_full_loop_f1_worker_thread_and_fallback_next_action(monkeypatch):
             assert len(ids2) == 1
             inc2 = ids2[0]
 
-            # restart_container ran, failed verification (p95=0.80 > 1.3*0.05), next_action proposed rollback_deployment
+            # restart_container ran and failed verification (p95=0.80, cpu=95). With no image change there is
+            # nothing to roll back, so the incident escalates instead of asking a human to approve a no-op.
             actions = db.query(conn2, "SELECT type, status FROM actions WHERE incident_id = ? ORDER BY id ASC", (inc2,))
-            assert [(a["type"], a["status"]) for a in actions] == [
-                ("restart_container", "FAILED"),
-                ("rollback_deployment", "AWAITING_APPROVAL"),
-            ]
-            assert db.query(conn2, "SELECT state FROM incidents WHERE id = ?", (inc2,))[0]["state"] == "AWAITING_APPROVAL"
+            assert [(a["type"], a["status"]) for a in actions] == [("restart_container", "FAILED")]
+            assert db.query(conn2, "SELECT state FROM incidents WHERE id = ?", (inc2,))[0]["state"] == "ESCALATED"
         finally:
             _close_connection(conn2, engine2)
     finally:

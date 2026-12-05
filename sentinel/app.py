@@ -1391,7 +1391,7 @@ class SentinelEngine:
                 if not latest_inc:
                     continue
                 inc = latest_inc[0]
-                if inc["state"] == "RESOLVED":
+                if inc["state"] in _TERMINAL_STATES:
                     continue
                 inc_id = int(inc["id"])
                 alert_rows = db.query(

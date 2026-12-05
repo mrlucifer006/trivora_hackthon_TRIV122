@@ -15,6 +15,8 @@ Z_THRESHOLD = 3.0
 CRITICAL_Z_THRESHOLD = 5.0
 MONITORED_METRICS = ("p95", "error_rate", "cpu", "mem")
 CRITICAL_EVENT_TYPES = frozenset({"die", "oom", "unhealthy"})
+# Absolute limits: values this bad are breaches even during warm-up and are never learned as baseline.
+HARD_LIMITS = {"error_rate": 0.10, "cpu": 90.0}
 MIN_STD_BY_METRIC = {
     "p95": 0.01,
     "error_rate": 0.005,
@@ -112,6 +114,18 @@ class Detector:
         new_incidents: list[int],
     ) -> None:
         existing = self._find_correlatable_incident(service, ts)
+        if (
+            existing is not None
+            and existing["state"] in ("VERIFYING", "AWAITING_APPROVAL")
+            and not db.query(
+                self.conn,
+                "SELECT 1 FROM alerts WHERE incident_id = ? AND metric = ? LIMIT 1",
+                (existing["id"], metric),
+            )
+        ):
+            # A new kind of anomaly must not be swallowed by an incident that has already been
+            # diagnosed and is only verifying or waiting for a human: give it its own incident.
+            existing = None
         if existing is not None:
             inc_id = int(existing["id"])
             if severity == "critical" and existing["severity"] != "critical":
@@ -228,6 +242,8 @@ class Detector:
                 warmed_up = (now - first_ts) >= WARMUP_S and len(candidate) >= 3
 
                 is_breach = False
+                mean: float | None = None
+                z: float | None = None
                 if warmed_up:
                     vals = [v for _, v in candidate]
                     mean = sum(vals) / len(vals)
@@ -237,11 +253,17 @@ class Detector:
                     eff_std = max(std, floor)
                     z = (val - mean) / eff_std
                     is_breach = z > Z_THRESHOLD
+                hard = val >= HARD_LIMITS.get(metric, math.inf)
+                is_breach = is_breach or hard
+                if warmed_up or hard:
                     breaches.append(is_breach)
 
                     if sum(breaches) >= 3:
-                        severity = "critical" if z >= CRITICAL_Z_THRESHOLD else "warning"
-                        summary = f"{metric}={val:.4g} (baseline={mean:.4g}, z={z:.2f})"
+                        severity = "critical" if hard or (z is not None and z >= CRITICAL_Z_THRESHOLD) else "warning"
+                        if z is not None and mean is not None:
+                            summary = f"{metric}={val:.4g} (baseline={mean:.4g}, z={z:.2f})"
+                        else:
+                            summary = f"{metric}={val:.4g} (hard limit {HARD_LIMITS[metric]:g})"
                         self._record_alert(
                             service=svc,
                             metric=metric,
@@ -257,7 +279,7 @@ class Detector:
 
                 # Stage baseline updates; only commit if no incident is open after this poll.
                 if not inc_open:
-                    if not warmed_up or not is_breach:
+                    if not is_breach:
                         candidate.append((now, val))
                     staged_windows[key] = (candidate, first_ts)
 

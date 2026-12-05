@@ -15,6 +15,8 @@ from sentinel import db, governance
 _ATTEMPT_STATUSES = ("APPROVED", "EXECUTED", "FAILED", "VERIFIED")
 _BAD_HEALTH = frozenset({"unhealthy", "starting", "dead", "exited", "down", "error", "failed", "false"})
 _GOOD_HEALTH = frozenset({"healthy", "ok", "true", "none", "running"})
+P95_ABS_SLACK_S = 0.025
+CPU_LIMIT = 90.0  # same hard limit as detector.HARD_LIMITS: a still-burning CPU is not recovered
 
 
 def _finite_float(val: Any) -> float | None:
@@ -86,7 +88,7 @@ def _is_health_ok(sample: Mapping[str, Any] | None) -> bool:
 
 
 def _sample_passes(sample: Mapping[str, Any] | None, baseline_p95: float | None) -> bool:
-    """Check health, error_rate < 2%, and (when baseline_p95 is known) p95 <= 1.3x baseline."""
+    """Check health, error_rate < 2%, and (when baseline_p95 is known) cpu < 90 %, and (when baseline_p95 is known) p95 <= max(1.3x baseline, baseline + 25 ms)."""
     if not _is_health_ok(sample):
         return False
     assert sample is not None
@@ -95,14 +97,16 @@ def _sample_passes(sample: Mapping[str, Any] | None, baseline_p95: float | None)
     if error_rate is None or error_rate >= 0.02:
         return False
 
+    cpu = _finite_float(sample.get("cpu"))
+    if cpu is not None and cpu >= CPU_LIMIT:
+        return False
+
     if baseline_p95 is not None:
         p95 = _finite_float(sample.get("p95"))
         if p95 is None:
             return False
-        if baseline_p95 > 0.0:
-            if p95 > 1.3 * baseline_p95:
-                return False
-        elif p95 > 0.0:
+        # Absolute slack: a baseline learned under near-zero traffic (~10 ms) must not fail a healthy service.
+        if p95 > max(1.3 * baseline_p95, baseline_p95 + P95_ABS_SLACK_S):
             return False
 
     return True
@@ -139,8 +143,15 @@ def next_action(
             for action_name in actions_cfg:
                 if action_name in tried_types:
                     continue
-                if action_name == "rollback_deployment" and service != "api":
-                    continue
+                if action_name == "rollback_deployment" and (
+                    service != "api"
+                    or not db.query(
+                        conn,
+                        "SELECT 1 FROM evidence WHERE incident_id = ? AND content LIKE '%image tag changed%' LIMIT 1",
+                        (incident_id,),
+                    )
+                ):
+                    continue  # nothing to roll back without a recorded image change
                 candidate = str(action_name)
                 break
 

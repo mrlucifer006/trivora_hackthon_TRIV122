@@ -10,6 +10,12 @@ import pytest
 from sentinel import db, executor, governance, verifier
 
 
+def _add_image_change(conn, inc_id: int) -> None:
+    """Evidence that a deploy changed the image, so a rollback has something to roll back to."""
+    db.insert(conn, "evidence", incident_id=inc_id, kind="image_history",
+              content="api image tag history: api:v1 -> api:v2 (image tag changed)", ts=999.0)
+
+
 def _open_incident(conn, service: str = "api", opened_at: float = 1000.0) -> int:
     return db.insert(
         conn,
@@ -411,6 +417,7 @@ def test_verifier_failure_recommends_next_action_then_escalates(monkeypatch):
     conn = db.connect(":memory:")
     try:
         inc_id = _open_incident(conn, service="api", opened_at=1000.0)
+        _add_image_change(conn, inc_id)
         act1 = governance.propose(
             conn,
             inc_id,
@@ -556,6 +563,7 @@ def test_execution_failure_triggers_fallback_or_escalation(monkeypatch):
     conn = db.connect(":memory:")
     try:
         inc_id = _open_incident(conn, service="api", opened_at=1000.0)
+        _add_image_change(conn, inc_id)
         diag = {"confidence": 0.9, "consensus": True, "citations_valid": True}
 
         def failing_exec(action_type, target):
@@ -798,5 +806,29 @@ def test_rule_fallback_auto_executes_cpu_and_crash_restart_only(monkeypatch):
         assert act_model is not None
         assert db.query(conn, "SELECT status FROM actions WHERE id = ?", (act_model,))[0]["status"] == "AWAITING_APPROVAL"
         assert mock_exec.call_count == 2
+    finally:
+        conn.close()
+
+
+def test_verifier_p95_has_absolute_slack_for_tiny_baselines():
+    healthy = {"service": "api", "p95": 0.024, "error_rate": 0.0, "state": "running", "health": "healthy"}
+    # Baseline learned under near-zero traffic (9.7 ms): a healthy 24 ms p95 must pass.
+    assert verifier._sample_passes(healthy, 0.0097) is True
+    # A real degradation still fails.
+    assert verifier._sample_passes({**healthy, "p95": 0.80}, 0.0097) is False
+    assert verifier._sample_passes({**healthy, "p95": 0.08}, 0.05) is False  # limit = 0.05 + 0.025
+    # CPU still burning (the p95 barely moves under a GIL-bound burn) is not a recovery.
+    assert verifier._sample_passes({**healthy, "p95": 0.03, "cpu": 101.0}, 0.0235) is False
+
+
+def test_next_action_skips_rollback_without_image_change():
+    """A CPU incident on api:v1 has nothing to roll back to: escalate instead of asking for a no-op approval."""
+    conn = db.connect(":memory:")
+    try:
+        inc_id = _open_incident(conn, service="api", opened_at=1000.0)
+        db.insert(conn, "actions", incident_id=inc_id, type="restart_container", target="api",
+                  status="FAILED", risk="low", ts=1005.0)
+        assert verifier.next_action(conn, inc_id, now=1100.0) is None
+        assert db.query(conn, "SELECT state FROM incidents WHERE id = ?", (inc_id,))[0]["state"] == "ESCALATED"
     finally:
         conn.close()

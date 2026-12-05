@@ -28,7 +28,7 @@
               stroke-width="2" />
         <text x="{{ node.x + 10 }}" y="{{ node.y + 20 }}"
               fill="#f8fafc" font-size="12" font-weight="700" font-family="system-ui, sans-serif">
-          {{ node.name }}
+          {{ node.name|truncate(22, True, '…', 0) }}
         </text>
         <text x="{{ node.x + node.w - 10 }}" y="{{ node.y + 20 }}"
               text-anchor="end"
