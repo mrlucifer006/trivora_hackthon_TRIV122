@@ -206,3 +206,29 @@ def locate_fault(graph: dict[str, Any], log_lines: list[str] | str) -> str:
                 last_match = node["id"]
 
     return last_match or "service:api"
+
+
+def locate_faults(graph: dict[str, Any], log_lines: list[str] | str) -> list[str]:
+    """Return every distinct api function node implicated by tracebacks or `node=` markers (multi-node failures)."""
+    lines = log_lines.splitlines() if isinstance(log_lines, str) else list(log_lines or [])
+    func_names = {
+        n["name"] for n in (graph.get("nodes") or []) if n.get("kind") == "function" and n.get("name")
+    }
+    found: dict[str, None] = {}
+    block: list[str] = []
+    for line in lines + [""]:
+        starts_tb = bool(TRACEBACK_HEADER_RE.search(line)) or (not block and bool(TRACEBACK_FRAME_RE.search(line)))
+        in_tb = bool(block) and (line.startswith((" ", "\t")) or bool(TRACEBACK_FRAME_RE.search(line)))
+        if block and not in_tb:
+            node_id = locate_fault(graph, block + [line])  # innermost frame of this traceback
+            if node_id != "service:api":
+                found[node_id] = None
+            block = []
+        if starts_tb or in_tb:
+            block.append(line)
+        m = NODE_MARKER_RE.search(line)
+        if m and m.group(1) in func_names:
+            node_id = locate_fault(graph, [line])
+            if node_id != "service:api":
+                found[node_id] = None
+    return list(found) or ["service:api"]

@@ -1407,12 +1407,12 @@ class SentinelEngine:
 
             sample = self.latest_samples.get(svc)
             if svc != "api":
-                node_id = f"service:{svc}"
+                node_ids = [f"service:{svc}"]
             elif sample and (
                 str(sample.get("state") or "running").lower() != "running"
                 or str(sample.get("health") or "none").lower() == "unhealthy"
             ):
-                node_id = "service:api"
+                node_ids = ["service:api"]
             else:
                 log_lines: list[str] = []
                 for ev in ev_rows:
@@ -1420,7 +1420,7 @@ class SentinelEngine:
                         log_lines.extend(str(ev["content"]).splitlines())
                 if not log_lines and inc_id in self._incident_logs:
                     log_lines = list(self._incident_logs[inc_id])
-                node_id = astmap.locate_fault(self.ast_graph, log_lines)
+                node_ids = astmap.locate_faults(self.ast_graph, log_lines)
 
             if alert_rows:
                 alert = alert_rows[0]
@@ -1441,13 +1441,14 @@ class SentinelEngine:
                     if "node=" in str(ev["content"]) or "Traceback" in str(ev["content"]):
                         break
 
-            faults[node_id] = {
-                "incident_id": str(inc_id),
-                "fault_type": fault_type,
-                "metric_text": metric_text,
-                "time_text": time_text,
-                "evidence_id": ev_id,
-            }
+            for node_id in node_ids:
+                faults[node_id] = {
+                    "incident_id": str(inc_id),
+                    "fault_type": fault_type,
+                    "metric_text": metric_text,
+                    "time_text": time_text,
+                    "evidence_id": ev_id,
+                }
         return faults
 
     def _build_svg_model(self) -> dict[str, Any]:
@@ -1558,6 +1559,13 @@ class SentinelEngine:
             )
             alerts_raw = db.query(self.conn, "SELECT * FROM alerts ORDER BY id DESC LIMIT 25")
             all_debate_rows = db.query(self.conn, "SELECT content_json FROM debate")
+            # Every pending approval, whichever incident is selected, so the operator sees it at once.
+            pending_raw = db.query(
+                self.conn,
+                "SELECT a.id, a.incident_id, a.type, a.target, a.risk, a.expires_at, i.service "
+                "FROM actions a JOIN incidents i ON i.id = a.incident_id "
+                "WHERE a.status = 'AWAITING_APPROVAL' ORDER BY a.id",
+            )
 
             selected_inc = None
             if selected_incident_id is not None:
@@ -1847,6 +1855,18 @@ class SentinelEngine:
             "services": services_view,
             "alerts": alerts_view,
             "incidents": incidents_view,
+            "pending_approvals": [
+                {
+                    "id": int(r["id"]),
+                    "incident_id": int(r["incident_id"]),
+                    "type": str(r["type"]),
+                    "target": str(r["target"]),
+                    "service": str(r["service"]),
+                    "risk": str(r["risk"]),
+                    "expires_in_s": max(0, int(float(r["expires_at"]) - time.time())) if r["expires_at"] is not None else None,
+                }
+                for r in pending_raw
+            ],
             "selected_incident_id": detail["id"] if detail else None,
             "detail": detail,
             "svg": self._build_svg_model(),

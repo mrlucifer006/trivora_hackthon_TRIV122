@@ -163,6 +163,7 @@ def test_missing_prometheus_data_returns_none_and_uses_10s_window(monkeypatch):
     assert rows["postgres"]["p95"] is None
     assert rows["postgres"]["rps"] is None
     assert rows["postgres"]["error_rate"] is None
+    assert rows["api"]["http"] is True and rows["postgres"]["http"] is False
 
     # Total Prometheus outage -> all Prometheus metrics are None
     def down_get(url, params=None, timeout=3.0):
@@ -173,3 +174,4 @@ def test_missing_prometheus_data_returns_none_and_uses_10s_window(monkeypatch):
     assert down_rows["api"]["p95"] is None
     assert down_rows["api"]["rps"] is None
     assert down_rows["api"]["error_rate"] is None
+    assert down_rows["api"]["http"] is None and down_rows["postgres"]["http"] is None

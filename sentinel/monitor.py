@@ -180,6 +180,8 @@ def sample(prom_url: str, docker_client: Any) -> list[dict[str, Any]]:
                 "p95": p95,
                 "error_rate": error_rate,
                 "rps": rps,
+                # False = Prometheus answered but does not scrape this service (e.g. postgres): no HTTP metrics by design.
+                "http": None if rps_map is None else svc in rps_map,
                 "cpu": cpu,
                 "mem": mem,
                 "state": state,

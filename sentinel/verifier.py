@@ -88,13 +88,16 @@ def _is_health_ok(sample: Mapping[str, Any] | None) -> bool:
 
 
 def _sample_passes(sample: Mapping[str, Any] | None, baseline_p95: float | None) -> bool:
-    """Check health, error_rate < 2%, and (when baseline_p95 is known) cpu < 90 %, and (when baseline_p95 is known) p95 <= max(1.3x baseline, baseline + 25 ms)."""
+    """Check health, error_rate < 2% (skipped for non-HTTP services), cpu < 90 %, and (when baseline_p95 is known) p95 <= max(1.3x baseline, baseline + 25 ms)."""
     if not _is_health_ok(sample):
         return False
     assert sample is not None
 
     error_rate = _finite_float(sample.get("error_rate"))
-    if error_rate is None or error_rate >= 0.02:
+    if error_rate is None:
+        if sample.get("http") is not False:  # missing HTTP metrics fail, unless the service has none by design
+            return False
+    elif error_rate >= 0.02:
         return False
 
     cpu = _finite_float(sample.get("cpu"))

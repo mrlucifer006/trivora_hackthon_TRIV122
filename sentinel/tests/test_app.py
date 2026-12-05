@@ -1756,3 +1756,40 @@ def test_ai_evaluation_malformed_data_falls_back_to_unavailable(monkeypatch, tmp
             assert "Accuracy per Expected Action" not in html
     finally:
         _close_connection(conn, engine)
+
+
+def test_pending_approval_banner_shows_regardless_of_selected_incident(monkeypatch):
+    """Approve/Reject must appear at once, even when the dashboard is pinned to a different incident."""
+    monkeypatch.setenv("SENTINEL_TOKEN", "super-secret")
+    conn = db.connect(":memory:")
+    engine = None
+    try:
+        engine = SentinelEngine(
+            conn,
+            api_source_dir=DEMO_API_DIR,
+            execute_fn=MagicMock(),
+            sample_fn=lambda: [_healthy_sample("api", p95=0.05, err=0.0)],
+            deps_fn=lambda: {"api": [], "postgres": []},
+            verify_sleep=lambda _: None,
+            spawn_workers=False,
+        )
+        now = time.time()
+        waiting = db.insert(conn, "incidents", state="AWAITING_APPROVAL", severity="critical",
+                            service="api", opened_at=now - 60.0, ai_available=1)
+        act_id = db.insert(conn, "actions", incident_id=waiting, type="rollback_deployment", target="api",
+                           risk="high", status="AWAITING_APPROVAL", ts=now, expires_at=now + 300.0)
+        newer = db.insert(conn, "incidents", state="VERIFYING", severity="warning",
+                          service="api", opened_at=now - 5.0, ai_available=1)
+
+        app = create_app(engine=engine, enable_loop=False)
+        with TestClient(app) as client:
+            for url in ("/partials/dashboard", f"/partials/dashboard?incident_id={newer}", "/"):
+                html = client.get(url).text
+                assert "Approval needed (1)" in html, url
+                assert f'action="/actions/{act_id}/decide"' in html, url
+        # Nothing pending -> no banner.
+        db.update(conn, "actions", act_id, status="REJECTED")
+        with TestClient(create_app(engine=engine, enable_loop=False)) as client:
+            assert "Approval needed" not in client.get("/partials/dashboard").text
+    finally:
+        _close_connection(conn, engine)

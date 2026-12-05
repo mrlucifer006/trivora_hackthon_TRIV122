@@ -46,3 +46,37 @@ def test_fault_page_and_error_fault(monkeypatch):
 
     monkeypatch.setattr(demo_main.random, "random", lambda: 0.0)
     assert client.get("/work").status_code == 500
+
+
+def test_multi_node_and_db_faults_need_token_and_start_workers(monkeypatch):
+    """/fault/multi turns on both code-node faults; /fault/db starts the postgres rollup workers once."""
+    client = TestClient(demo_main.app)
+    started = []
+
+    class FakeThread:
+        def __init__(self, target, daemon):
+            self.target = target
+
+        def start(self):
+            started.append(self.target.__name__)
+
+    monkeypatch.setattr(demo_main.threading, "Thread", FakeThread)
+    monkeypatch.setattr(demo_main, "_cpu_fault_running", False)
+    monkeypatch.setattr(demo_main, "_error_fault_on", False)
+    monkeypatch.setattr(demo_main, "_db_fault_running", False)
+    monkeypatch.setenv("SENTINEL_TOKEN", "strong-secret")
+    ok = {"X-Sentinel-Token": "strong-secret"}
+
+    assert client.post("/fault/multi", headers={"X-Sentinel-Token": "wrong"}).status_code == 403
+    assert client.post("/fault/db").status_code == 403
+    assert started == []
+
+    assert client.post("/fault/multi", headers=ok).status_code == 200
+    assert demo_main._error_fault_on is True and started == ["process_report_batch"]
+
+    assert client.post("/fault/db", headers=ok).status_code == 200
+    assert client.post("/fault/db", headers=ok).status_code == 200  # idempotent while running
+    assert started == ["process_report_batch", "run_analytics_rollup", "run_analytics_rollup"]
+
+    page = client.get("/fault").text
+    assert "F3: Multi-node failure" in page and "F4: Database runaway query (needs approval)" in page

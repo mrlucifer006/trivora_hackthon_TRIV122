@@ -120,3 +120,21 @@ def test_locate_fault_ignores_external_matching_name_and_stale_traceback():
         "RuntimeError: newer external error",
     ]
     assert astmap.locate_fault(graph, older_then_external) == "service:api"
+
+
+def test_locate_faults_returns_every_failing_node():
+    """locate_faults() reports both nodes of a multi-node failure (CPU marker + error traceback)."""
+    graph = astmap.build(str(DEMO_API_DIR))
+    logs = [
+        "WARNING demo_api report batch still processing node=process_report_batch acc=1",
+        "ERROR demo_api Work request failed:",
+        "Traceback (most recent call last):",
+        '  File "/app/main.py", line 172, in work',
+        "    value = run_work_query()",
+        '  File "/app/main.py", line 81, in run_work_query',
+        '    raise RuntimeError("Injected error fault during database work")',
+        "RuntimeError: Injected error fault during database work",
+        "WARNING demo_api report batch still processing node=process_report_batch acc=2",
+    ]
+    assert astmap.locate_faults(graph, logs) == ["func:process_report_batch", "func:run_work_query"]
+    assert astmap.locate_faults(graph, ["INFO api started"]) == ["service:api"]

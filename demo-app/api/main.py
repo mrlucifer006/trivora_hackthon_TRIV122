@@ -41,6 +41,8 @@ REQUEST_LATENCY = Histogram(
 _cpu_fault_lock = threading.Lock()
 _cpu_fault_running = False
 _error_fault_on = False  # in-memory: a container restart clears it
+_db_fault_lock = threading.Lock()
+_db_fault_running = False  # set while the runaway rollup queries run inside postgres
 
 
 def get_api_version() -> str:
@@ -100,6 +102,24 @@ def process_report_batch() -> None:
         if now - last_log >= 1.0:
             logger.warning("report batch still processing node=process_report_batch acc=%d", acc)
             last_log = now
+
+
+def run_analytics_rollup() -> None:
+    """Run the analytics rollup aggregation inside PostgreSQL until the database connection is lost."""
+    global _db_fault_running
+    try:
+        conn = get_db_conn()
+        conn.autocommit = True
+        with conn.cursor() as cur:
+            while True:
+                logger.warning("analytics rollup query running in postgres node=run_analytics_rollup")
+                cur.execute("SELECT sum(i) FROM generate_series(1, 200000000) AS s(i)")
+    except Exception:
+        # A postgres restart kills the backend; the rollup stops instead of reconnecting.
+        logger.warning("analytics rollup stopped: database connection lost node=run_analytics_rollup")
+    finally:
+        with _db_fault_lock:
+            _db_fault_running = False
 
 
 def verify_internal_token(token: str | None) -> None:
@@ -183,6 +203,32 @@ def fault_errors(x_sentinel_token: str | None = Header(default=None)):
     return {"status": "error_fault_started", "node": "run_work_query"}
 
 
+@app.post("/fault/multi")
+def fault_multi(x_sentinel_token: str | None = Header(default=None)):
+    """Fail two code nodes at once: CPU burn in process_report_batch and errors in run_work_query."""
+    global _cpu_fault_running, _error_fault_on
+    verify_internal_token(x_sentinel_token)
+    _error_fault_on = True
+    with _cpu_fault_lock:
+        if not _cpu_fault_running:
+            _cpu_fault_running = True
+            threading.Thread(target=process_report_batch, daemon=True).start()
+    return {"status": "multi_node_fault_started", "nodes": ["process_report_batch", "run_work_query"]}
+
+
+@app.post("/fault/db")
+def fault_db(x_sentinel_token: str | None = Header(default=None)):
+    """Pin postgres CPU with runaway rollup queries; the fix (restart postgres) is high risk and needs approval."""
+    global _db_fault_running
+    verify_internal_token(x_sentinel_token)
+    with _db_fault_lock:
+        if not _db_fault_running:
+            _db_fault_running = True
+            for _ in range(2):
+                threading.Thread(target=run_analytics_rollup, daemon=True).start()
+    return {"status": "db_fault_started", "node": "run_analytics_rollup", "service": "postgres"}
+
+
 FAULT_PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Demo API - Fault Injection</title>
 <style>
@@ -202,6 +248,11 @@ input{width:100%;box-sizing:border-box}button{cursor:pointer;margin:6px 6px 0 0}
 <button class="danger" onclick="inject('/fault/cpu')">F1: CPU burn</button>
 <button class="danger" onclick="inject('/fault/errors')">F2: 50% errors on /work</button>
 <p>Restarting the api container clears both faults. A real bad v2 deploy (fixed by rollback) still needs <code>scripts/demo.sh F2</code>.</p>
+<h2>Advanced faults</h2>
+<button class="danger" onclick="inject('/fault/multi')">F3: Multi-node failure</button>
+<p>CPU burn in <code>process_report_batch</code> and errors in <code>run_work_query</code> at the same time: two red nodes on the AST map, one restart fixes both.</p>
+<button class="danger" onclick="inject('/fault/db')">F4: Database runaway query (needs approval)</button>
+<p>Two runaway rollup queries pin postgres CPU. Restarting postgres is a high-risk action, so Sentinel asks you to <b>Approve</b> or <b>Reject</b> it on the dashboard.</p>
 <pre id="out" role="status"></pre>
 <script>
 const out = document.getElementById("out");

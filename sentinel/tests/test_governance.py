@@ -832,3 +832,13 @@ def test_next_action_skips_rollback_without_image_change():
         assert db.query(conn, "SELECT state FROM incidents WHERE id = ?", (inc_id,))[0]["state"] == "ESCALATED"
     finally:
         conn.close()
+
+
+def test_verifier_passes_non_http_service_without_error_rate():
+    """postgres has no HTTP metrics: healthy + low CPU passes; an api with missing metrics still fails."""
+    pg = {"service": "postgres", "p95": None, "error_rate": None, "rps": None, "http": False,
+          "cpu": 0.4, "mem": 28.0, "state": "running", "health": "healthy"}
+    assert verifier._sample_passes(pg, None) is True
+    assert verifier._sample_passes({**pg, "cpu": 200.0}, None) is False
+    assert verifier._sample_passes({**pg, "http": None}, None) is False  # Prometheus down: unknown, fail safe
+    assert verifier._sample_passes({**pg, "service": "api", "http": True}, None) is False

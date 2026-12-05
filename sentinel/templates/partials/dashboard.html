@@ -1,4 +1,36 @@
 {% if is_partial %}{% include "partials/ai_provider.html" %}{% endif %}
+{% if pending_approvals %}
+<section id="pending-approvals" role="alert" style="border: 2px solid var(--red); background: rgba(239, 68, 68, 0.08);">
+  <h2>Approval needed ({{ pending_approvals|length }})</h2>
+  <table>
+    <thead>
+      <tr><th>Incident</th><th>Action</th><th>Risk</th><th>Expires in</th><th>Decision</th></tr>
+    </thead>
+    <tbody>
+      {% for pa in pending_approvals %}
+      <tr>
+        <td><a href="/?incident_id={{ pa.incident_id }}">#{{ pa.incident_id }}</a> ({{ pa.service }})</td>
+        <td class="mono">{{ pa.type }}({{ pa.target }})</td>
+        <td><span class="badge {{ 'badge-bad' if pa.risk == 'high' else 'badge-ok' }}">{{ pa.risk }}</span></td>
+        <td class="mono">{{ pa.expires_in_s ~ 's' if pa.expires_in_s is not none else '-' }}</td>
+        <td>
+          <form method="post" action="/actions/{{ pa.id }}/decide" style="display: inline;">
+            <input type="hidden" name="approve" value="true" />
+            <input type="password" name="token" placeholder="Token" class="token-sync" aria-label="Sentinel token" style="width: 100px;" />
+            <button type="submit" class="btn-approve">Approve</button>
+          </form>
+          <form method="post" action="/actions/{{ pa.id }}/decide" style="display: inline; margin-left: 4px;">
+            <input type="hidden" name="approve" value="false" />
+            <input type="password" name="token" placeholder="Token" class="token-sync" aria-label="Sentinel token" style="width: 100px;" />
+            <button type="submit" class="btn-reject">Reject</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
 <section id="service-health">
   <h2>Service Health</h2>
   <table>

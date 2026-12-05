@@ -264,7 +264,7 @@ docker run --rm -v "$PWD":/w:ro -w /w -e PYTHONDONTWRITEBYTECODE=1 \
 ### `demo-app/api/`
 | File | Purpose |
 |---|---|
-| `main.py` | FastAPI demo service: `/health`, `/work` (Postgres-backed request), `/metrics` (Prometheus), `/fault/cpu` (token-protected CPU burn in `process_report_batch`). The `v2` image returns HTTP 500 with a traceback (bad deploy). |
+| `main.py` | FastAPI demo service: `/health`, `/work` (Postgres-backed request), `/metrics` (Prometheus), `/fault` page with token-protected faults: `/fault/cpu` (F1, CPU burn in `process_report_batch`), `/fault/errors` (F2, 50% errors in `run_work_query`), `/fault/multi` (F3, both at once: two red AST nodes, one restart fixes both) and `/fault/db` (F4, runaway rollup queries pin postgres CPU; restarting postgres is high risk, so Sentinel shows Approve/Reject at the top of the dashboard). The `v2` image returns HTTP 500 with a traceback (bad deploy). |
 | `Dockerfile` | Builds `api:v1` or `api:v2` via the `API_VERSION` build arg |
 | `requirements.txt` | Demo app dependencies |
 | `test_main.py` | Demo app tests |
