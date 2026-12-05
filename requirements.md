@@ -54,20 +54,20 @@ This document gives every bullet in the problem statement a **stable requirement
 
 | ID | Requirement | Acceptance criterion | Pri | Design | Phase | Verify |
 |---|---|---|---|---|---|---|
-| FR-3.2.1 | Identify abnormal behaviour using AI or statistical techniques | A rolling Z-score/EWMA runs per metric, plus a multivariate Isolation Forest per service (trained on a warm-up window) | M | PDR §5.2 | P2 | Unit (synthetic series) + F1–F6 |
+| FR-3.2.1 | Identify abnormal behaviour using AI or statistical techniques | A rolling Z-score/EWMA runs per metric. Isolation Forest is an optional comparison after the first cloud demo. | M | PDR §5.2 | P2 | Unit (synthetic series) + F1–F6 |
 | FR-3.2.2 | Detect unusual traffic, resource spikes, latency increases and service failures | Traffic → F6, resource spikes → F1/F2, latency → F1, failures → F3/F4/F5. Each is detected in at least 4 of 5 runs | M | PDR §5.2 | P2 | F1–F6 |
 | FR-3.2.3 | Analyse incoming data and generate meaningful alerts | An alert carries service, metric, observed value, baseline, z-score, start time and evidence link. There is at most one open alert per (service, metric) | M | PDR §5.2 | P2 | Unit + E2E |
-| FR-3.2.4 | Distinguish normal variations from critical incidents | Detection needs a warm-up baseline and **k-of-n** consecutive breaches (default 3 of 4). The severity score maps to info, warning or critical. At most 1 false alert per hour under a 30-min normal load with ±20 % jitter | M | PDR §5.2 | P2, P8 | Eval: false-positive run |
+| FR-3.2.4 | Distinguish normal variations from critical incidents | Warm up under healthy load and require 3 breaches in 4 distinct fresh samples. Severity maps to info, warning or critical. Target ≤ 1 false alert per hour over at least 2 h of healthy load with ±20 % jitter. | M | PDR §5.2 | P2, P8 | Eval: false-alert count and exposure duration |
 
 ### 1.3 Intelligent Root Cause Analysis (§3.3)
 
 | ID | Requirement | Acceptance criterion | Pri | Design | Phase | Verify |
 |---|---|---|---|---|---|---|
-| FR-3.3.1 | Analyse logs, metrics and events to investigate failures | The Detective agent calls diagnostic tools (`get_metric_window`, `fetch_container_logs`, `get_log_templates`, `get_events`, `get_deploy_history`, `check_dependencies`). These build an evidence pack `E1…En`; raw logs are never dumped into the prompt | M | PDR §5.3 | P3 | Unit + F1–F6 |
+| FR-3.3.1 | Analyse logs, metrics and events to investigate failures | Diagnostic tools build a compact evidence pack from redacted log excerpts, metric windows, events, deployment history and dependency checks. Assign each item an evidence ID. | M | PDR §5.3 | P3 | Unit + F1–F6 |
 | FR-3.3.2 | Identify potential causes of incidents | Up to 3 ranked hypotheses, each with a category, confidence and suspected component. Target: top-1 accuracy ≥ 80 % on F1–F6 | M | PDR §5.3 | P3 | Eval |
 | FR-3.3.3 | Understand relationships between services and dependencies | The dependency graph is built from compose labels. The RCA input includes upstream and downstream services, and the blast radius is computed | M | PDR §5.2, §5.3 | P1, P3 | F5 |
-| FR-3.3.4 | Correlate multiple alerts related to the same incident | Alerts within 60 s on graph-connected services merge into **one** incident. F5 (DB down, then API and gateway errors) yields 1 incident, not 3 | M | PDR §5.2 | P2 | F5 |
-| FR-3.3.5 | Provide explanations supported by operational evidence | Every claim cites evidence IDs. A grounding validator (fuzzy match ≥ 90 for logs; metric name + timestamp ± tolerance for metrics) drops unsupported claims. The dashboard shows the citations | M | PDR §5.3, §8 | P3 | Unit + Eval (grounding rate) |
+| FR-3.3.4 | Correlate multiple alerts related to the same incident | Merge alerts within 60 s when dependency direction, chronology and symptoms support a shared incident. F5 yields one correlated incident. A concurrent unrelated alert stays separate. | M | PDR §5.2 | P2 | F5 + unrelated alert test |
+| FR-3.3.5 | Provide explanations supported by operational evidence | Validate observations against cited evidence and check the chronology and dependency path for causal claims. Filter unsupported display and report claims, and track support before filtering. | M | PDR §5.3, §8 | P3 | Unit + Eval (citation and causal support) |
 
 ### 1.4 Autonomous Incident Response (§3.4)
 
@@ -75,18 +75,18 @@ This document gives every bullet in the problem statement a **stable requirement
 |---|---|---|---|---|---|---|
 | FR-3.4.1 | Recommend appropriate recovery actions | Each incident gets a recommended action chosen **only** from the runbook catalogue, with rationale and risk level | M | PDR §5.4, §5.5 | P4 | F1–F6 |
 | FR-3.4.2 | Generate actionable remediation workflows | The workflow is an ordered JSON plan: pre-check → state snapshot → action → verification → rollback step. It is rendered on the dashboard | M | PDR §5.5 | P4 | E2E |
-| FR-3.4.3 | Support controlled execution of authorised recovery operations | The executor runs only allowlisted action types on `sentinel.managed=true` containers. It enforces a rate limit (≤ 3 actions per incident, ≤ 10 per hour), a replica cap, a dry-run mode and a global kill switch. A low-risk action is promoted to approval when confidence < 0.65 or grounding rate < 0.90 | M | PDR §5.4, §5.5 | P4 | Unit |
+| FR-3.4.3 | Support controlled execution of authorised recovery operations | A private executor accepts only approved runbook types and eligible targets in the Sentinel project. It enforces ≤ 3 attempts per incident, ≤ 10 per hour, a replica cap, dry run and a kill switch. Low-risk model proposals require approval if confidence < 0.65, pre-filter support < 0.90 or required causal evidence is absent. Recheck preconditions and reconcile persisted action intent after a crash. | M | PDR §5.4, §5.5 | P4, P7 | Unit + E2E crash during action |
 | FR-3.4.4 | Maintain records of actions performed | The audit log is append-only: who/what/when/why, pre-state, result, approval. It can be exported | M | PDR §5.4 | P4 | Unit + E2E |
-| FR-3.4.5 | Provide human approval mechanisms for sensitive operations | The policy YAML sets risk classes. Medium/high actions enter `AWAITING_APPROVAL` with token-authenticated Approve/Reject on the dashboard. On timeout the incident escalates and is **never** auto-executed | M | PDR §5.4, §7 | P4, P6 | F4 (rollback needs approval) |
+| FR-3.4.5 | Provide human approval mechanisms for sensitive operations | Medium/high actions require authenticated approval bound to an exact action, target, parameters and expiry. Reject stale or changed proposals and consume valid approvals once. | M | PDR §5.4, §7 | P4, P6 | F4 approval, rejection, expiry and duplicate submission |
 
 ### 1.5 Recovery Verification (§3.5)
 
 | ID | Requirement | Acceptance criterion | Pri | Design | Phase | Verify |
 |---|---|---|---|---|---|---|
-| FR-3.5.1 | Verify whether the executed recovery action resolved the issue | The verifier compares post-action metrics to the pre-incident baseline: p95 ≤ 1.2 × baseline, error rate < 1 %, health OK, for N consecutive samples | M | PDR §5.6 | P5 | F1–F6 |
-| FR-3.5.2 | Monitor service health after remediation | A 30–60 s observation window is recorded on the incident timeline | M | PDR §5.6 | P5 | E2E |
+| FR-3.5.1 | Verify whether the executed recovery action resolved the issue | Under continuing gateway load, require fresh samples, minimum request volume, p95 ≤ 1.2 × frozen pre-incident baseline, error rate < 1 % and healthy probes. Inconclusive telemetry pauses automatic follow-up. | M | PDR §5.6 | P5 | F1–F6 + telemetry-gap verification |
+| FR-3.5.2 | Monitor service health after remediation | Record the 45 s default observation window after readiness on the incident timeline. | M | PDR §5.6 | P5 | E2E |
 | FR-3.5.3 | Identify unsuccessful recovery attempts | A failed verification increments the strike counter and sets the state to `RECOVERY_FAILED` | M | PDR §5.6 | P5 | F1 variant (restart does not fix load-driven CPU) |
-| FR-3.5.4 | Suggest alternative recovery strategies when required | A Reflexion note is written and the failed action is excluded. The next action comes from the strategy ladder. After 3 strikes the incident escalates with an investigation report | M | PDR §5.6 | P5 | F1 variant |
+| FR-3.5.4 | Suggest alternative recovery strategies when required | Save a reflection, exclude the failed action and choose an eligible alternative based on the evidence. Escalate unresolved incidents after three attempts. A failed restart followed by successful scale is two attempts and one strike. | M | PDR §5.6 | P5 | F1 variant |
 | FR-3.5.5 | Maintain incident and recovery history | Incidents, alerts, evidence, actions, verifications and reflections are persisted in SQLite. They appear on a history page and feed the knowledge base | M | PDR §5.6 | P5 | E2E |
 
 ### 1.6 User Experience (§3.6)
@@ -125,7 +125,7 @@ This document gives every bullet in the problem statement a **stable requirement
 | INN-3 | Identify and isolate unhealthy components | The nginx passive circuit breaker (`max_fails=3 fail_timeout=15s`) isolates a failing replica automatically. `isolate_container` removes a whole container from the load-balancer network (medium risk) | S | PDR §5.5 | P4 | F5 variant |
 | INN-4 | Roll back problematic deployments in a controlled environment | `rollback_deployment` redeploys the previous image tag. It is high risk and needs approval | M | PDR §5.5 | P4 | F4 |
 | INN-5 | Learn from historical incidents and previous recovery outcomes | The knowledge base retrieves similar past incidents, and an action's prior success rate boosts its ranking | S | PDR §5.6 | P5 | F1 rerun (second run picks the proven action first) |
-| INN-6 | Coordinate multiple AI agents to investigate and resolve complex failures | MVP: Detective + Critic. Stretch: 1-round Free-MAD with Detective, Architect, Engineer and Critic, scored by the Chair | S | PDR §5.3 | P3, PX | F5 |
+| INN-6 | Coordinate multiple AI agents to investigate and resolve complex failures | Evaluate Detective plus Critic as an optional extension. Stretch: one-round Free-MAD with Detective, Architect, Engineer and Critic, scored by the Chair. | S | PDR §5.3 | P3, PX | F5 |
 
 ---
 
@@ -135,7 +135,7 @@ This document gives every bullet in the problem statement a **stable requirement
 |---|---|---|---|---|---|---|
 | ADV-1 | Predictive Failure Detection | A linear trend on memory and disk forecasts time-to-exhaustion, and an alert fires before OOM | S | PDR §5.2 | P2 | F2 (alert before the `oom` event) |
 | ADV-2 | Intelligent Log Analysis | Drain3 log-template mining. New or rare templates and error-template rate spikes become signals and compress the evidence for the LLM | S | PDR §5.2, §5.3 | P3 | F4 |
-| ADV-3 | Multi-Agent Operations | Specialised agents: Detective, Critic (MVP); Architect, Engineer, Chair (stretch) | M | PDR §5.3 | P3, PX | Doc + E2E |
+| ADV-3 | Multi-Agent Operations | Evaluate optional Critic against Detective with deterministic Chair. Architect and Engineer are stretch roles. | S | PDR §5.3 | P3, PX | Eval comparison |
 | ADV-4 | Dependency Mapping | A service graph plus a blast-radius calculation, shown on the dashboard | M | PDR §5.2 | P1 | F5 |
 | ADV-5 | Self-Healing Infrastructure | Approved runbooks execute automatically (FR-4.1.x) | M | PDR §5.5 | P4 | F1–F6 |
 | ADV-6 | Incident Prioritisation | `priority = severity × service tier weight × traffic share`. The incident list is sorted by priority | S | PDR §5.2 | P2 | Unit |
@@ -150,10 +150,10 @@ This document gives every bullet in the problem statement a **stable requirement
 
 | ID | Requirement | Acceptance criterion | Pri | Design | Phase | Verify |
 |---|---|---|---|---|---|---|
-| NFR-5.1.1 | Demonstrate meaningful integration of Generative AI | The LLM (local, via Ollama) performs hypothesis generation, the root-cause explanation, remediation selection with rationale, critique, Reflexion and report writing | M | PDR §8 | P3–P5 | E2E |
+| NFR-5.1.1 | Demonstrate meaningful integration of Generative AI | The local LLM generates hypotheses, grounded explanations, runbook recommendations with rationale and recovery reflections. Evaluate a separate Critic as an optional extension. | M | PDR §8 | P3–P5 | E2E |
 | NFR-5.1.2 | Explain the role of the AI models and techniques | A model/technique table (role, inputs, outputs, guardrails) appears in PDR §8 and the README | M | PDR §8 | P9 | Doc |
 | NFR-5.1.3 | Use AI meaningfully for investigation, RCA, remediation planning or decision-making | All four are covered. The LLM picks from allowlisted actions and never emits free-form commands | M | PDR §5.3, §8 | P3, P4 | E2E |
-| NFR-5.1.4 | Include an appropriate evaluation of AI-generated outputs | **Online:** schema validation, the grounding check, Critic review. **Offline:** an eval suite over F1–F6 reporting RCA top-1 accuracy, grounding pass rate, action correctness, TTD, MTTR, recovery success, false-positive rate and LLM latency | M | PDR §8, §11 | P3, P8 | Eval report |
+| NFR-5.1.4 | Include an appropriate evaluation of AI-generated outputs | Validate schemas and claims online. Compare rules-only, Detective and Detective plus Critic offline on matched cases. Report per-fault counts, accuracy, evidence support, abstentions, action correctness, TTD, MTTR, verified recovery, false alerts and model latency. | M | PDR §8, §11 | P3, P8 | Eval report |
 | NFR-5.1.5 | Implement responsible handling of operational information and AI recommendations | No data leaves the VM (local LLM). Secrets and PII are redacted before prompts. Logs are treated as untrusted input (prompt-injection defence). AI recommendations are labelled with confidence and evidence | M | PDR §8 | P3 | Unit (redaction + `test_security.py` prompt injection) |
 | NFR-5.1.6 | Ensure destructive actions are not executed without safeguards | Risk classes, the approval gate, the pre-action snapshot, rollback, rate limits and the kill switch | M | PDR §5.4 | P4 | Unit + F4 |
 
@@ -165,7 +165,7 @@ This document gives every bullet in the problem statement a **stable requirement
 | NFR-5.2.2 | Demonstrate the deployed functionality | The live demo of F1 runs on the cloud VM | M | PDR §10 | P7, P9 | E2E |
 | NFR-5.2.3 | Explain architecture, reliability and scalability considerations | Documented in PDR §10.2–10.3 and the README architecture section | M | PDR §10 | P9 | Doc |
 | NFR-5.2.4 | Discuss cloud resource utilisation and cost decisions | PDR §10.4: VM sizing, CPU vs GPU, measured utilisation from node-exporter, estimated cost | M | PDR §10.4 | P7, P9 | Doc + measured numbers |
-| NFR-5.2.5 | Demonstrate how the solution handles operational failures or disruptions | (a) The demo app self-heals (F1–F6). (b) Sentinel's own failures: Ollama down → deterministic fallback; Sentinel killed → Docker restarts it and it resumes from SQLite; Prometheus gap → "data gap" alert | M | PDR §10.2 | P7 | E2E chaos test |
+| NFR-5.2.5 | Demonstrate how the solution handles operational failures or disruptions | Demonstrate fallback during Ollama outage, restart and action reconciliation after a Sentinel crash between Docker execution and result persistence, and suspended automatic action during a Prometheus gap. | M | PDR §10.2 | P7 | E2E chaos test |
 
 ### 4.3 Technology Selection (§5.3)
 
@@ -213,7 +213,7 @@ This document gives every bullet in the problem statement a **stable requirement
 
 | ID | Recommendation | Sentinel feature | Phase |
 |---|---|---|---|
-| REC-8.1 | Detect failures before they significantly affect users | Proactive 5 s detection + predictive trend alerts (FR-3.2.x, ADV-1) | P2 |
+| REC-8.1 | Detect failures before they significantly affect users | Fresh-sample statistical detection on the critical path, with optional predictive trend alerts (FR-3.2.x, ADV-1). | P2 |
 | REC-8.2 | Understand why an application or service has failed | Grounded LLM RCA (FR-3.3.x) | P3 |
 | REC-8.3 | Correlate information from multiple monitoring sources | Metrics + logs + events in one evidence pack; alert correlation (FR-3.3.1, FR-3.3.4) | P2, P3 |
 | REC-8.4 | Recommend and execute appropriate recovery workflows | Runbooks + governance (FR-3.4.x) | P4 |
@@ -233,7 +233,7 @@ This document gives every bullet in the problem statement a **stable requirement
 | §3.4 Incident response | 5 | FR-3.4.1–5 | 5 | 0 | 0 |
 | §3.5 Recovery verification | 5 | FR-3.5.1–5 | 5 | 0 | 0 |
 | §3.6 User experience | 5 | FR-3.6.1–5 | 5 | 0 | 0 |
-| §4 Advanced capabilities | 8 | ADV-1–8 | 3 | 4 | 1 |
+| §4 Advanced capabilities | 8 | ADV-1–8 | 2 | 5 | 1 |
 | §4.1 Scenario + safeguards | 7 + 1 | FR-4.1.1–8 | 8 | 0 | 0 |
 | §4.1 Innovation possibilities | 6 | INN-1–6 | 3 | 3 | 0 |
 | §5.1 Generative AI | 6 | NFR-5.1.1–6 | 6 | 0 | 0 |
@@ -244,7 +244,7 @@ This document gives every bullet in the problem statement a **stable requirement
 | §8 Recommended approach | 7 | REC-8.1–7 | (covered by the above) | | |
 | **Total** | **90** | **90** | | | |
 
-Every mandatory item in §3, §4.1, §5, §6 and §7 is a **Must**. Optional §4 capabilities are tagged by value-for-effort.
+Must covers the core challenge and team-selected submission criteria. The first cloud milestone is F1 autonomous recovery and F4 approved rollback. Complete F1–F6 smoke coverage before submission. The official brief treats the §4 advanced capabilities as optional; Must labels on related internal criteria reflect the team's core design choices.
 
 ---
 
@@ -252,10 +252,10 @@ Every mandatory item in §3, §4.1, §5, §6 and §7 is a **Must**. Optional §4
 
 | ID | Target | Value | Source |
 |---|---|---|---|
-| NFR-T1 | Time-to-Detect (TTD) | ≤ 15 s (3 polls of 5 s) | Synthesis upgrade #3 |
+| NFR-T1 | Time-to-Detect (TTD) | ≤ 15 s on calibrated F1, measured from fault start | PDR §10.4 |
 | NFR-T2 | Tier-1 action execution after decision | ≤ 30 s | Synthesis upgrade #2 |
-| NFR-T3 | End-to-end MTTR for low-risk faults (excluding human approval wait) | ≤ 120 s, including the 30–60 s verification window (budget ≈ 105 s; see PDR §10.4) | Synthesis upgrades #2 and #5 |
+| NFR-T3 | End-to-end MTTR for low-risk faults (excluding human approval wait) | ≤ 120 s on the F1 demo path, including readiness and the 45 s default verification window. Report observed times for all low-risk faults. | PDR §10.4 |
 | NFR-T4 | RCA top-1 accuracy on F1–F6 | ≥ 80 % | RCACopilot / LATS-RCA as reference points |
-| NFR-T5 | Grounding pass rate (claims with valid citations) | ≥ 90 % after validation; 100 % of displayed claims grounded | RCAgent |
+| NFR-T5 | Evidence support | ≥ 90 % of proposed claims supported before filtering and 100 % of displayed claims supported. Report citation validity and abstentions separately. | PDR §8.2, OpenRCA 2.0 |
 | NFR-T6 | Unapproved high-risk actions executed | 0 | §5.1, §7 |
 | NFR-T7 | LLM-unavailable degradation | Tier-1 deterministic runbook still executes, flagged "AI unavailable" | §5.2 |
