@@ -27,6 +27,8 @@ REQUEST_COUNT = Counter(
     "Total HTTP requests",
     ["method", "path", "status"],
 )
+
+"""ERROR COUNT"""
 ERROR_COUNT = Counter(
     "http_errors_total",
     "Total HTTP 5xx errors",
