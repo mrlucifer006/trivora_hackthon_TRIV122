@@ -97,6 +97,9 @@ def _recently_restarted(pod: Any, now: float) -> bool:
     for st in pod.status.container_statuses or []:
         term = getattr(getattr(st, "last_state", None), "terminated", None)
         finished = getattr(term, "finished_at", None)
+        # Kubelet marks containers lost to a node/Docker restart as "Unknown"; that is not a pod fault.
+        if getattr(term, "reason", None) == "Unknown":
+            continue
         if finished is not None and (now - finished.timestamp()) <= RECENT_RESTART_WINDOW_S:
             return True
     return False
