@@ -790,3 +790,13 @@ def test_sample_list_node_403_fail_soft_and_rate_limited_warning(monkeypatch, ca
     assert len(warnings) == 2
     assert all("RuntimeError" in r.getMessage() for r in warnings)
     assert all("secret-bearer-token" not in r.getMessage() for r in warnings)
+
+
+def test_recently_restarted_ignores_node_restart_but_flags_crash():
+    now = 1000.0
+    node_restart = _pod("api-node", restarts=2, terminated_reason="Unknown")
+    crash = _pod("api-crash", restarts=1, terminated_reason="Error")
+    for p in (node_restart, crash):
+        p.status.container_statuses[0].last_state.terminated.finished_at = datetime.fromtimestamp(950, timezone.utc)
+    assert k8s._recently_restarted(node_restart, now) is False
+    assert k8s._recently_restarted(crash, now) is True
