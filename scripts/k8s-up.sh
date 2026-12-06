@@ -6,6 +6,18 @@ export PATH="$HOME/.local/bin:$PATH"
 clusters="$(kind get clusters)"
 if ! grep -Fxq sentinel <<<"$clusters"; then
   kind create cluster --name sentinel --config k8s/kind-config.yaml
+else
+  # kind nodes do not restart after Docker restarts; resume them before talking to the API.
+  for node in $(kind get nodes --name sentinel); do
+    if [[ "$(docker inspect -f '{{.State.Running}}' "$node")" != "true" ]]; then
+      docker start "$node" >/dev/null
+    fi
+  done
+  for _ in $(seq 1 60); do
+    kubectl --context kind-sentinel get nodes >/dev/null 2>&1 && break
+    sleep 3
+  done
+  kubectl --context kind-sentinel wait --for=condition=Ready nodes --all --timeout=180s
 fi
 
 k=(kubectl --context kind-sentinel -n sentinel-demo)

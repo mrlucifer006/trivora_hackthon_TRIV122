@@ -209,6 +209,7 @@ class Cluster:
                     "phase": pod.status.phase,
                     "ready": _ready(pod),
                     "restarts": sum(int(s.restart_count or 0) for s in statuses),
+                    "recently_restarted": _recently_restarted(pod, time.time()),
                     "image": _workload_container(pod.spec.containers, svc).image,
                     "cpu": _round(cpu),
                     "mem": _round(get("mem_pod", name)),

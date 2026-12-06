@@ -225,6 +225,7 @@ def test_sample_aggregation_health_replicas_and_pods(monkeypatch):
         "phase": "Running",
         "ready": True,
         "restarts": 0,
+        "recently_restarted": False,
         "image": "api:v1",
         "cpu": 12.35,
         "mem": 100.0,

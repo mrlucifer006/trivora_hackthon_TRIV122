@@ -16,7 +16,8 @@ Contents:
 - Docker Engine or Docker Desktop with Compose v2.
 - An Adaption API key, for the primary AI path.
 - Optional: Ollama on the host with `qwen3.5:4b` already pulled, as the local fallback. Sentinel never pulls models itself.
-- About 4 GB of free RAM.
+- About 4 GB of free RAM (about 6 GB for Kubernetes mode; stop the Compose stack first).
+- For Kubernetes mode: `kind` and `kubectl` on your PATH (tested with kind v0.33.0 and kubectl v1.37.3).
 
 ### 1.2 Configure
 ```bash
@@ -45,6 +46,8 @@ Then set these variables in `.env`:
 make up        # builds api:v1 and api:v2, then starts postgres, api, prometheus and sentinel
 make down      # stops the stack
 ```
+
+To start or stop Docker Compose, Kubernetes, or both in one command (including starting Docker Desktop, syncing to `~/sentinel-run`, resuming an existing kind cluster, and waiting for health checks), run `make start [MODE=compose|k8s|all] [REBUILD=1]` and `make stop [MODE=compose|k8s|all]` (or `scripts/start.sh` directly). `make stop` pauses the kind node containers with `docker stop` rather than deleting the cluster so it can be resumed on the next `make start`.
 
 | URL | What |
 |---|---|
@@ -87,6 +90,8 @@ curl -X POST localhost:8080/api/actions/<action_id>/decide \
 ```
 An approval expires after 5 minutes. An expired or wrong token is refused (HTTP 403) and recorded in the audit log.
 
+On Kubernetes, the faults F1–F8 (crash, OOM, readiness and worker-node failure included) are run with `make k8s-demo F=<id>`; see §1.9.
+
 ### 1.6 Evaluate the AI
 ```bash
 make eval                                                              # live F1×3 + F2×3 runs (scripts/eval.py)
@@ -103,6 +108,9 @@ The Adaption evaluation writes `/data/eval_adaption.json`, which feeds the dashb
 | Scope | Only containers labelled `sentinel.managed=true` in Compose project `sentinel` can be acted on |
 | Risk | `restart_container` is low risk and automatic. `rollback_deployment` and any action on postgres need approval. |
 | Attempts | At most 2 actions per incident, then ESCALATED |
+| Kill switch (Kubernetes) | Set `AUTONOMY=off` in `.env` and run `make k8s-up` again. The secret is recreated and the Sentinel pod restarts with the new value. |
+| Scope (Kubernetes) | Only Deployments labelled `sentinel.managed=true` in namespace `sentinel-demo`. Pods are deleted only after the Deployment → ReplicaSet → Pod ownership check. RBAC is namespace-scoped, and nodes are read-only. |
+| Noise floor | A CPU anomaly needs at least 50 % CPU as well as a high z-score, so idle noise never restarts a pod |
 | Reset agent memory | Analytics page → Adaption panel → **Reset agent memory** (enter `SENTINEL_TOKEN`), or `curl -X POST localhost:8080/api/adaption/reset-memory -H 'Content-Type: application/json' -d '{"token":"<SENTINEL_TOKEN>"}'`. Adaption has no API to delete memories, so Sentinel deletes the `sentinel-sre` stack and recreates it with the same name and settings: same `stack/sentinel-sre` ID, empty memory. Every reset is written to the audit log. Use it before a live demo so the debate starts fresh. |
 
 ### 1.8 Troubleshooting
@@ -115,6 +123,12 @@ The Adaption evaluation writes `/data/eval_adaption.json`, which feeds the dashb
 | Eval cases report errors with 429 | Increase `--delay`. Retries with backoff are automatic. |
 | No incident is detected | Hard faults (errors ≥ 10 %, CPU ≥ 90 %) are caught at once; subtler latency changes need ~60 s of steady load first (`scripts/load.sh`) |
 | Approval returns 403 | Wrong token, or the approval is older than 5 minutes |
+| Sentinel pod crashes with `403 … system:anonymous` | The kubernetes Python client is not `33.1.0` (36.0.0 sends no token in-cluster). Keep the pin in `requirements-sentinel.txt`. |
+| http://localhost:30080 does not answer | The kind port mappings exist only if the cluster was created from `k8s/kind-config.yaml`. Run `make k8s-down && make k8s-up`. |
+| `F4 needs the PVC-backed postgres` | Postgres was created before the PVC change. Rebuild the cluster: `make k8s-down && make k8s-up` (this wipes the demo data). |
+| F8 refuses to stop a node | The target node hosts an infrastructure pod or every api replica. The script rebalances first; check `make k8s-status`. |
+| An automatic fault ends in AWAITING_APPROVAL | The Detective's citations failed validation or the agents disagreed, so the gate asks a human. Approve or reject on the dashboard; the next run usually acts on its own. |
+| Pod metrics show `-` right after a fix | New pods need about 15 s before Prometheus has a rate window. Verification in Kubernetes mode waits up to 90 s + 60 s for this. |
 
 ### 1.9 Kubernetes mode (multi-pod)
 
@@ -239,6 +253,7 @@ sequenceDiagram
 
 ### 3.1 Architecture at a glance
 - **Single process.** `sentinel/app.py` runs FastAPI plus a background engine loop. Each incident runs in its own worker thread, and a separate memory worker writes outcomes to Adaption.
+- **Backends.** The engine reaches the outside world only through hooks (`sample_fn`, `logs_fn`, `events_fn`, `deps_fn`, `images_fn`, `execute_fn`). With the default Docker backend these are `monitor.py`/`executor.py`; with `SENTINEL_BACKEND=k8s`, `_make_engine` wires them to `k8s.Cluster`. Detection, the debate, governance and verification are shared. A monitor hook that raises is logged and skipped, so one bad poll never stops the loop.
 - **State.** SQLite in WAL mode (`/data/sentinel.db`). Every access goes through `db.py`, guarded by one re-entrant lock.
 - **Contracts.** Module signatures are fixed in `docs/contracts.md` and `docs/adaption_contract.md`. Change a contract only together with every caller and test.
 
@@ -275,8 +290,8 @@ docker run --rm -v "$PWD":/w:ro -w /w -e PYTHONDONTWRITEBYTECODE=1 \
 
 **Add a demo fault**
 1. Add the fault endpoint or image variant in `demo-app/api/main.py`. Keep log lines neutral and add a `node=<function>` marker so the AST map can locate the fault.
-2. Add a branch to `scripts/demo.sh` and, optionally, cases to `scripts/eval.py`.
-3. Add a runbook line to `sentinel/knowledge/runbooks.jsonl`, then re-upload and re-index it on Adaption.
+2. Add a branch to `scripts/demo.sh` and/or `scripts/k8s-demo.sh` (pod-targeted faults go through `kubectl exec` so the token never appears in argv), with stub-based tests in `sentinel/tests/test_k8s_scripts.py`. Optionally add cases to `scripts/eval.py`.
+3. Add a runbook line to `sentinel/knowledge/runbooks.jsonl`, then re-upload and re-index it on Adaption (§3.6, "Updating the runbook knowledge base").
 
 **Change the AI provider or models.** Use only the environment variables in §1.2; the code doesn't need to change. A new provider goes in `rca.py` next to `_call_adaption_responses` / `_call_adaption_chat` / `_default_llm`. It must:
 - return `(text, meta)` with `provider`, `model`, `latency_s`, `tokens`, `kb_citations` and `memory`;
@@ -289,14 +304,30 @@ docker run --rm -v "$PWD":/w:ro -w /w -e PYTHONDONTWRITEBYTECODE=1 \
 - **Eval memory.** Evaluation never writes to stack memory (`detective_only(..., memory=False)`).
 - **Shutdown order.** Call `SentinelEngine.stop()` (which joins the workers) before closing a database connection. Closing a sqlite3 connection that a thread is still using segfaults.
 
-### 3.6 Adaption resources in use
+### 3.6 Adaption components: what we use and why
 
-| Resource | ID / name | Use |
-|---|---|---|
-| Inference stack | `stack/sentinel-sre` (glm-5.3-flash, agentic memory on) | Detective plus outcome memory |
-| Runbook dataset | `a21e754b-a02a-4285-9f93-39f06da1e41c` (15 rows incl. RB-15 node failure, indexed) | `file_search` grounding |
-| Invent dataset | `9f413652-e1d3-4912-bdbe-6efbca811be5` (300 rows, quality A) | Offline evaluation |
-| Chat model | `deepseek-v4-flash` | Critic |
+| Adaption component | ID / name | Where Sentinel uses it | Why |
+|---|---|---|---|
+| **Inference stack** (Responses API) | `stack/sentinel-sre` (glm-5.3-flash) | The **Detective**: `rca._call_adaption_responses`, one call per incident, strict JSON via `text.format` json_schema, `reasoning.effort=low` | One stable `model_id` bundles the model, memory and tools, so tuning the model never changes Sentinel's code. Schema-enforced output means no free-text parsing |
+| **Agentic memory** | Enabled on the stack | `remember_outcome` stores each verified outcome; the Detective recalls it on similar incidents. Evaluation never writes to memory | Sentinel learns from past incidents without running its own vector store. **Reset agent memory** (§1.7) gives a live demo a fresh start |
+| **Datasets + retrieval index** (`file_search`) | Runbooks `a21e754b-a02a-4285-9f93-39f06da1e41c` (15 rows, RB-01…RB-15, indexed) | The Detective is forced to search it (`tool_choice` = `file_search`) before answering; the hits appear as `kb_citations` | Grounds the diagnosis in our own runbooks rather than model guesswork, with citations (e.g. RB-15) the operator can check |
+| **Chat completions (second model)** | `deepseek-v4-flash` | The **Critic**: `rca._call_adaption_chat` (max_tokens floor 1500; a truncated reply is rejected) | A different model gives a more independent second opinion; automatic action needs both agents to agree |
+| **Invent-a-Dataset** | `9f413652-e1d3-4912-bdbe-6efbca811be5` (300 rows) | `scripts/eval_adaption.py` → `docs/evaluation_adaption.md` and the dashboard's AI-evaluation panel | We had no real incident history; Invent produced a labelled restart/rollback/escalate test set |
+| **Dataset evaluation** | Quality grade A (9.3) of the Invent set | Shown on the Adaption panel (Analytics page) | Shows the test data was itself checked, not only the model |
+| **Stack and dataset APIs** | `adaption_client.py` | Dashboard status (stack, memory, KB index, eval quality, calls and tokens per provider); stack delete + recreate for the memory reset | Everything is visible and scriptable from Sentinel itself |
+| **Adaption MCP plugin** | Claude Code plugin | Development only: creating the stack, uploading and indexing datasets, generating the Invent set | Faster setup without writing one-off scripts |
+
+**Fallback chain.** Detective: Adaption stack → Adaption chat → host Ollama → rule table. Critic: Adaption chat → host Ollama. In Kubernetes mode host Ollama is not reachable, so the rule table is the last step.
+
+**Privacy.** Only redacted evidence and redacted outcome summaries are sent, and only to `ADAPTION_BASE_URL` (`https://api.prod.adaptionlabs.ai`) over https with redirects disabled. The key is never logged or rendered.
+
+**Not used yet:** AutoScientist fine-tuning on the Invent set.
+
+**Updating the runbook knowledge base** (as done for RB-15):
+1. Append a line to `sentinel/knowledge/runbooks.jsonl` with the same keys (`runbook_id`, `symptoms`, `diagnosis_steps`, `root_cause`, `action`, `risk`, `verify`). Sentinel validates runbook citations against this local file.
+2. Upload the whole file as a new dataset: `processing_mode="raw"`, `column_mapping={"prompt": "symptoms", "completion": "root_cause", "context": ["runbook_id", "diagnosis_steps", "action", "risk", "verify"]}`. Then PUT the file to the presigned URL and complete the upload.
+3. Index it with `text_columns=["runbook_id", "original_prompt", "original_completion", "diagnosis_steps", "action", "risk", "verify"]`, and wait until the retrieval index status is `succeeded`.
+4. Point Sentinel at the new dataset: set `ADAPTION_KB_DATASET_ID`, or change the default in `rca.py`, `adaption_client.py` and `docker-compose.yml`. Then redeploy (`docker compose up -d sentinel` or `make k8s-up`). Keep the old dataset until the new one is verified.
 
 ---
 

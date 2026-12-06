@@ -44,8 +44,9 @@ def test_setup_context_and_secret_rotation(tmp_path, script_env, pg_storage):
     env["PG_STORAGE"] = pg_storage
     env["PREVIOUS"] = "12" if pg_storage else ""
     stub("kind", 'if [[ "$1" == get ]]; then echo sentinel; fi')
-    stub("docker", 'if [[ "${!#}" == - ]]; then cat >/dev/null; elif [[ "$1" == image ]]; then echo sha256:fixture; fi')
+    stub("docker", 'if [[ "${!#}" == - ]]; then cat >/dev/null; elif [[ "$1" == image ]]; then echo sha256:fixture; elif [[ "$1" == inspect ]]; then echo false; elif [[ "$1" == start ]]; then touch "node-started-$2"; fi')
     stub("kubectl", '''
+if [[ "$1 $2 $3" == "--context kind-sentinel get" || "$1 $2 $3" == "--context kind-sentinel wait" ]]; then exit 0; fi
 [[ "$1 $2 $3 $4" == "--context kind-sentinel -n sentinel-demo" ]]
 shift 4
 case "$1 $2" in
@@ -69,6 +70,7 @@ assert json.loads(sys.argv[1])["spec"]["template"]["metadata"]["annotations"]["s
     echo "$3" >> patched ;;
 esac''')
     subprocess.run(["bash", "scripts/k8s-up.sh"], cwd=tmp_path, env=env, check=True, capture_output=True)
+    assert (tmp_path / "node-started-sentinel").exists()  # stopped kind node is resumed
     assert (tmp_path / "pg-applied").exists()
     assert (tmp_path / "patched").read_text().splitlines() == ["api", "sentinel"]
 

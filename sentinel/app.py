@@ -1873,6 +1873,8 @@ class SentinelEngine:
                         "node": node_label,
                         "ready": bool(p.get("ready")),
                         "restarts": int(p.get("restarts") or 0),
+                        # Lifetime restart counts never reset; only a recent restart is a live warning.
+                        "recently_restarted": bool(p.get("recently_restarted", int(p.get("restarts") or 0) > 0)),
                         "image": str(p.get("image") or "-"),
                         "cpu_pct": _fmt_num(p.get("cpu"), "%", digits=1),
                         "p95": _fmt_num(p.get("p95"), "s", digits=3),
@@ -1993,7 +1995,7 @@ class SentinelEngine:
                     (
                         p,
                         bool(p["hot"]) or not bool(p["ready"]),
-                        not (bool(p["hot"]) or not bool(p["ready"])) and int(p["restarts"]) > 0,
+                        not (bool(p["hot"]) or not bool(p["ready"])) and bool(p["recently_restarted"]),
                     )
                     for p in raw_pods
                 ]

@@ -2333,6 +2333,14 @@ def test_pod_state_isolation_per_service_own_signal_and_service_wide_fallback(mo
         assert pods_c["api-clean-1"]["status_label"] == "HEALTHY"
         assert pods_c["api-clean-2"]["state"] == "ok"
         assert pods_c["api-clean-2"]["status_label"] == "HEALTHY"
+
+        # (d) old restarts only (e.g. after a Docker restart) -> healthy, cluster not degraded
+        old = _pod("api-old-restarts", restarts=3)
+        old["recently_restarted"] = False
+        engine.latest_samples["api"]["pods"] = [old, _pod("api-clean-1"), _pod("api-clean-2")]
+        ctx_d = engine.build_dashboard_context()
+        assert {p["name"]: p["state"] for p in ctx_d["cluster_pods"]}["api-old-restarts"] == "ok"
+        assert ctx_d["cluster_health"] == "HEALTHY"
     finally:
         _close_connection(conn, engine)
 

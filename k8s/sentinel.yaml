@@ -108,6 +108,9 @@ spec:
               value: "90"
             - name: SENTINEL_VERIFY_SETTLE_S
               value: "60"
+            # /data is an emptyDir here, so the offline eval results ship inside the image.
+            - name: EVAL_ADAPTION_PATH
+              value: /app/sentinel/eval_results/eval_adaption.json
           envFrom:
             - secretRef:
                 name: sentinel-secrets

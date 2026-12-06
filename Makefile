@@ -1,6 +1,7 @@
 F ?= F1
+MODE ?= all
 
-.PHONY: up down demo eval test k8s-up k8s-down k8s-demo k8s-status help
+.PHONY: up down demo eval test k8s-up k8s-down k8s-demo k8s-status start stop help
 
 up:
 	docker build --build-arg API_VERSION=v1 -t api:v1 ./demo-app/api
@@ -33,6 +34,13 @@ k8s-demo:
 k8s-status:
 	PATH="$$HOME/.local/bin:$$PATH" kubectl --context kind-sentinel -n sentinel-demo get pods -o wide
 
+start:
+	bash scripts/start.sh $(MODE) $(if $(filter 1,$(REBUILD)),--rebuild,)
+
+stop:
+	bash scripts/start.sh stop $(MODE)
+
 help:
-	@echo "Targets: up, down, demo F=F1|F2, eval, test, k8s-up, k8s-down, k8s-status"
+	@echo "Targets: up, down, demo F=F1|F2, eval, test, k8s-up, k8s-down, k8s-status, start, stop"
+	@echo "         make start [MODE=compose|k8s|all] [REBUILD=1] | make stop [MODE=compose|k8s|all]"
 	@echo "         make k8s-demo F=F1..F8 [POD=<name>]  (e.g. make k8s-demo F=F5 POD=...)"
